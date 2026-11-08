@@ -223,6 +223,7 @@ próprio antes de começar.
 - Reconciliação assistida de trocas de ticker (proposta → confirmação manual).
 - Estudo de fontes concluído em 08/11/2026: [EVENTOS-CORPORATIVOS.md](EVENTOS-CORPORATIVOS.md)
   (CVM dados abertos como fonte primária; site da B3 só para conferência manual).
+- PRD da fase: [PRD-F6-EVENTOS.md](PRD-F6-EVENTOS.md) (08/11/2026, rascunho para revisão).
 
 ### Fase 7 — Integração com a plataforma
 

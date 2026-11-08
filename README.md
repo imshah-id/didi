@@ -66,6 +66,30 @@ cotações históricas; o uso aqui é pessoal e equivalente a baixar manualmente
 Se o intervalo passar de 30 dias úteis (`--max-days`), o comando recusa e
 sugere importar um mensal/anual.
 
+### Eventos corporativos e série ajustada
+
+```sh
+didi events update                 # índices IPE da CVM (ano atual e anterior) + PDFs novos de Relatório de Proventos
+didi events list PETR4             # eventos confirmados e propostos do ticker (ou de um ISIN)
+didi events pending                # documentos que o parser não leu (ficam pendentes com motivo) e indisponíveis
+didi events detect MGLU3           # propõe desdobramento/grupamento/bonificação a partir de saltos de preço
+didi events confirm 12 --reason "AGE de 2024-05-24 aprovou grupamento 10:1" [--factor 1/10]
+didi events add --isin BRPETRACNPR6 --type dividendo --com 2024-06-28 --value 0.5 --reason "..."
+didi events coverage               # o que a base de eventos tem, por fonte/tipo/status, e lacunas conhecidas
+didi adjusted PETR4 --from 2024-01-01 [--mode stock] [--strict]   # série ajustada (ou: didi query PETR4 --adjusted)
+```
+
+Regras: a série bruta nunca muda; só eventos **confirmados** entram no
+ajuste; eventos de fonte nunca são editados — uma correção cria um evento
+manual e cancela o anterior com ponteiro entre eles; uma reapresentação da
+companhia substitui os eventos da versão anterior, que ficam `cancelado`;
+toda ação manual exige `--reason` e vai para a trilha de auditoria.
+
+Fonte: Portal de Dados Abertos da CVM (índice IPE + PDFs do Formulário de
+Proventos), desde out/2022. Eventos sobre ações não têm fonte estruturada:
+vêm do detector + confirmação manual. Detalhes e fatos aprendidos em
+[docs/PRD-F6-EVENTOS.md](docs/PRD-F6-EVENTOS.md).
+
 ### Particularidades da fonte já tratadas
 
 - `TOTREG` do trailer: nos anuais 2025+ conta só registros `01`; nos anuais
@@ -89,9 +113,10 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe cinco tools somente-leitura:
+O servidor fala stdio e expõe sete tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
-`get_coverage`, `list_imports`.
+`get_coverage` (com bloco de eventos), `list_imports`,
+`get_corporate_events` e `get_adjusted_history`.
 
 **Claude Code**
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/ingest"
 	"github.com/phbpx/didi/internal/mcpserver"
 	"github.com/phbpx/didi/internal/query"
@@ -46,7 +47,9 @@ Commands:
   conflicts               list conflicts (open by default)
   resolve                 settle conflicts (--accept-incoming | --keep-existing)
   search <text>           find instruments by ticker, name or ISIN
-  query <ticker>          daily series
+  query <ticker>          daily series (raw); --adjusted for the event-adjusted series
+  adjusted <ticker>       event-adjusted daily series (same as query --adjusted)
+  events <subcommand>     corporate events: update, list, detect, confirm, add... (didi events -h)
   latest <ticker>...      last observation per ticker
   coverage [ticker]       what the base holds
   backup <dir>            consistent copy of the database and original files
@@ -115,7 +118,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "search":
 		return a.cmdSearch(ctx, rest)
 	case "query":
+		for _, f := range rest {
+			if f == "--adjusted" || f == "-adjusted" {
+				return a.cmdAdjusted(ctx, rest)
+			}
+		}
 		return a.cmdQuery(ctx, rest)
+	case "adjusted":
+		return a.cmdAdjusted(ctx, rest)
+	case "events":
+		return a.cmdEvents(ctx, rest)
 	case "latest":
 		return a.cmdLatest(ctx, rest)
 	case "coverage":
@@ -196,7 +208,7 @@ func (a *app) cmdMCP(ctx context.Context, args []string) int {
 	} else {
 		fmt.Fprintln(a.stderr, "?)")
 	}
-	if err := mcpserver.Run(ctx, query.New(a.db), Version); err != nil && !errors.Is(err, context.Canceled) {
+	if err := mcpserver.Run(ctx, query.New(a.db), events.New(a.db), Version); err != nil && !errors.Is(err, context.Canceled) {
 		return a.fail(err)
 	}
 	return 0

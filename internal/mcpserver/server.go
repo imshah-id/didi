@@ -17,16 +17,25 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/types/dec"
 )
 
+// EventCaveats travel with the events and adjusted-series tools.
+var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
+	"Events with status 'proposto' were suggested by a price-jump detector and are NOT applied to adjusted series until a person confirms them.",
+	"Type 'provento_dinheiro' is a cash distribution whose kind (dividend vs. JCP) the source did not state; values are GROSS per unit, before tax.",
+	"The adjusted series is a DERIVED view recomputed from confirmed events; it changes with the base 'revision'. No reinvestment, no tax: it is not total return.",
+	"Cash-event coverage from the CVM starts in October 2022; earlier periods are covered only by manual entries.",
+}, " ")
+
 // Caveats is the semantic preamble shared by the price-returning tools.
 var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
 
 // New builds an MCP server bound to svc. Run it with server.Run(ctx, transport).
-func New(svc *query.Service, version string) *mcp.Server {
+func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "didi",
 		Title:   "Didi — B3 historical quotes",
@@ -98,12 +107,66 @@ func New(svc *query.Service, version string) *mcp.Server {
 		Description: "What the base holds: number of instruments and observations, first and last date, and row counts per year (or per month with granularity='month'). " +
 			"With 'codneg', also per-instrument buckets for that ticker. " +
 			"A count of observed dates does not prove that every expected trading session is present.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in coverageIn) (*mcp.CallToolResult, *query.CoverageResult, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in coverageIn) (*mcp.CallToolResult, *coverageOut, error) {
 		out, err := svc.Coverage(ctx, query.CoverageParams{
 			InstrumentFilter: query.InstrumentFilter{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI},
 			Granularity:      query.Granularity(in.Granularity),
 		})
+		if err != nil {
+			return nil, nil, err
+		}
+		evc, err := ev.EventsCoverage(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &coverageOut{CoverageResult: *out, Events: evc}, nil
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_corporate_events",
+		Title:       "Get corporate events",
+		Annotations: readOnly,
+		Description: "Corporate events (cash distributions and share-count changes) for a ticker or ISIN, oldest com date first: type, status, approval/com/ex/payment dates, gross value per unit or quantity factor (new = old * factor_num / factor_den), source and provenance. " +
+			"By default returns 'confirmado' and 'proposto'; pass statuses to include 'cancelado' (superseded by a newer filing) or 'rejeitado'. " +
+			"An empty 'isins' list with a ticker means the ticker is unknown to the base. Paginate with 'after_id'. " + EventCaveats,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in corpEventsIn) (*mcp.CallToolResult, *events.ListResult, error) {
+		if in.CodNeg == "" && in.ISIN == "" {
+			return nil, nil, errors.New("codneg or isin is required")
+		}
+		p := events.ListParams{CodNeg: in.CodNeg, ISIN: in.ISIN, Types: in.Types, Statuses: in.Statuses, Limit: in.Limit, AfterID: in.AfterID}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := ev.List(ctx, p)
 		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_adjusted_history",
+		Title:       "Get event-adjusted price history",
+		Annotations: readOnly,
+		Description: "Daily series of a ticker with prices adjusted backwards for confirmed corporate events, returning per row the cumulative 'factor', adjusted open/high/low/average/close/bid/ask and adjusted quantity, plus the raw fields. " +
+			"The header lists 'events_used' and 'unadjustable' stretches (rows there have adjustable=false and no adjusted prices); 'strict' turns any such stretch into an error. " +
+			"mode='all' (default) applies share-count events AND cash distributions (market-standard adjusted close); mode='stock' applies only share-count events. " +
+			"Paginated like get_price_history (follow next_cursor; bound to 'revision'). Use get_price_history for the raw, as-traded series. " + EventCaveats,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in adjustedIn) (*mcp.CallToolResult, *events.AdjustedPage, error) {
+		p := events.AdjustParams{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Mode: in.Mode, Strict: in.Strict, Limit: in.Limit, Cursor: in.Cursor}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := ev.Adjusted(ctx, svc, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, out, nil
 	})
 
 	addTool(s, &mcp.Tool{
@@ -122,8 +185,8 @@ func New(svc *query.Service, version string) *mcp.Server {
 }
 
 // Run serves over stdio until ctx is cancelled or the client disconnects.
-func Run(ctx context.Context, svc *query.Service, version string) error {
-	return New(svc, version).Run(ctx, &mcp.StdioTransport{})
+func Run(ctx context.Context, svc *query.Service, ev *events.Service, version string) error {
+	return New(svc, ev, version).Run(ctx, &mcp.StdioTransport{})
 }
 
 // --- tool inputs -----------------------------------------------------------
@@ -164,6 +227,35 @@ type importsIn struct {
 	Status   string `json:"status,omitempty" jsonschema:"completed, failed or noop; empty for all."`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Rows per page (default 50)."`
 	BeforeID int64  `json:"before_id,omitempty" jsonschema:"Return imports with id lower than this (from next_before_id)."`
+}
+
+type corpEventsIn struct {
+	CodNeg   string   `json:"codneg,omitempty" jsonschema:"Ticker; resolved to the ISINs observed for it."`
+	ISIN     string   `json:"isin,omitempty" jsonschema:"ISIN (BR...), alternative to codneg."`
+	From     string   `json:"from,omitempty" jsonschema:"Com date >= YYYY-MM-DD."`
+	To       string   `json:"to,omitempty" jsonschema:"Com date <= YYYY-MM-DD."`
+	Types    []string `json:"types,omitempty" jsonschema:"Filter: dividendo, jcp, rendimento, provento_dinheiro, desdobramento, grupamento, bonificacao."`
+	Statuses []string `json:"statuses,omitempty" jsonschema:"Filter: confirmado, proposto, cancelado, rejeitado (default confirmado+proposto)."`
+	Limit    int      `json:"limit,omitempty" jsonschema:"Rows per page (default 200)."`
+	AfterID  int64    `json:"after_id,omitempty" jsonschema:"Return events with id greater than this (from next_after_id)."`
+}
+
+type adjustedIn struct {
+	CodNeg string `json:"codneg" jsonschema:"Ticker, e.g. MGLU3."`
+	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI filter; use when the ticker has more than one series."`
+	From   string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
+	To     string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD."`
+	Mode   string `json:"mode,omitempty" jsonschema:"'all' (default: share-count events and cash distributions) or 'stock' (share-count events only)."`
+	Strict bool   `json:"strict,omitempty" jsonschema:"Fail instead of returning rows that cannot be adjusted."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Rows per page (default 500, max 5000)."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"Opaque cursor from a previous page's next_cursor."`
+}
+
+// coverageOut extends quote coverage with the events block (RF-17).
+type coverageOut struct {
+	query.CoverageResult
+	Events *events.Coverage `json:"events,omitempty"`
 }
 
 // --- plumbing --------------------------------------------------------------

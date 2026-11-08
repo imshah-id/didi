@@ -22,8 +22,11 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-// SchemaVersion is the version schema.sql produces.
-const SchemaVersion = 1
+//go:embed schema_v2.sql
+var schemaV2SQL string
+
+// SchemaVersion is the version this build needs.
+const SchemaVersion = 2
 
 // DB wraps the SQLite connection with Didi's data directory layout.
 type DB struct {
@@ -77,18 +80,42 @@ func Open(dir string) (*DB, error) {
 	return &DB{DB: db, Dir: dir}, nil
 }
 
+// migrate brings the database to SchemaVersion. v1 is idempotent (CREATE IF
+// NOT EXISTS) and seeds schema_version=1 on an empty file; each later step
+// runs once, inside a transaction, guarded by the recorded version.
 func migrate(db *sql.DB) error {
 	if _, err := db.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("store: apply schema: %w", err)
 	}
-	var v string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
-		return fmt.Errorf("store: read schema_version: %w", err)
+	steps := map[int]string{1: schemaV2SQL} // from version -> SQL that produces version+1
+	for {
+		var v string
+		if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
+			return fmt.Errorf("store: read schema_version: %w", err)
+		}
+		n, _ := strconv.Atoi(v)
+		switch {
+		case n == SchemaVersion:
+			return nil
+		case n > SchemaVersion:
+			return fmt.Errorf("store: database schema is v%d, newer than this build (v%d)", n, SchemaVersion)
+		}
+		sqlText, ok := steps[n]
+		if !ok {
+			return fmt.Errorf("store: no migration from schema v%d", n)
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(sqlText); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("store: migrate v%d -> v%d: %w", n, n+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
-	if n, _ := strconv.Atoi(v); n != SchemaVersion {
-		return fmt.Errorf("store: database schema is v%s, this build needs v%d", v, SchemaVersion)
-	}
-	return nil
 }
 
 // OriginalsPath returns where a preserved source file lives.

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/phbpx/didi/internal/b3source"
+	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/updater"
@@ -17,10 +19,25 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	download := fs.Bool("download", false, "fetch missing daily files from B3 for the weekdays since the last observation")
 	from := fs.String("from", "", "start of the download window (exclusive, YYYY-MM-DD); default: last observation")
 	maxDays := fs.Int("max-days", 30, "refuse to download more weekdays than this in one run")
+	withEvents := fs.Bool("events", false, "also update corporate events from the CVM (indexes of the current and previous year, new PDFs)")
 	pos, ok := a.parse(fs, args)
 	if !ok {
 		return 2
 	}
+	defer func() {
+		if *withEvents {
+			y := time.Now().Year()
+			rep, err := a.runEventsUpdate(ctx, events.New(a.db), []int{y - 1, y}, *download, 0)
+			if a.json && rep != nil {
+				a.emit(rep)
+			} else if rep != nil {
+				a.printEventsUpdate(rep)
+			}
+			if err != nil {
+				a.fail(err)
+			}
+		}
+	}()
 	o := updater.Options{Download: *download, MaxDays: *maxDays, Log: a.stderr}
 	if len(pos) > 0 {
 		o.Dir = pos[0]

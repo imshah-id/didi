@@ -12,6 +12,7 @@ import (
 
 	"github.com/phbpx/didi/internal/cotahist"
 	"github.com/phbpx/didi/internal/cotahist/cotahisttest"
+	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/ingest"
 	"github.com/phbpx/didi/internal/mcpserver"
 	"github.com/phbpx/didi/internal/query"
@@ -30,7 +31,7 @@ func connect(t *testing.T) (*mcp.ClientSession, *ingest.Importer, string) {
 
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	server := mcpserver.New(query.New(db), "test")
+	server := mcpserver.New(query.New(db), events.New(db), "test")
 	if _, err := server.Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,8 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false}
+	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false,
+		"get_corporate_events": false, "get_adjusted_history": false}
 	for _, tl := range tools.Tools {
 		if _, ok := want[tl.Name]; !ok {
 			t.Errorf("unexpected tool %s", tl.Name)
