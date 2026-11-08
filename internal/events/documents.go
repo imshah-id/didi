@@ -28,6 +28,8 @@ type ProcessOptions struct {
 	Fetcher Fetcher // nil = only import files already on disk
 	Limit   int     // max documents handled in one run (0 = all)
 	Log     io.Writer
+	// RetryPending re-parses documents left pending (after a parser fix).
+	RetryPending bool
 }
 
 // ProcessResult summarises a run.
@@ -53,8 +55,12 @@ func (s *Service) ProcessDocuments(ctx context.Context, o ProcessOptions) (*Proc
 		o.Log = io.Discard
 	}
 	res := &ProcessResult{}
+	statuses := "'listed', 'unavailable'"
+	if o.RetryPending {
+		statuses += ", 'pending'"
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, protocol, version, link, status FROM event_documents
-		WHERE source = 'cvm_ipe' AND status IN ('listed', 'unavailable') ORDER BY delivery_date, protocol, version`)
+		WHERE source = 'cvm_ipe' AND status IN (`+statuses+`) ORDER BY delivery_date, protocol, version`)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +165,11 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 		rep, err = proventos.Parse(ext.Words)
 		if err != nil {
 			problems = append(problems, err.Error())
+			if size <= 4096 {
+				// Seen for 110 documents of 2022–2023: the CVM serves a
+				// 2 KB PDF holding only the index page, consistently.
+				problems = append(problems, fmt.Sprintf("file is a %d-byte stub: the CVM served only the index page", size))
+			}
 		} else {
 			problems = append(problems, rep.Problems...)
 			if len(ext.Warnings) > 0 && len(rep.Problems) > 0 {

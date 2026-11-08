@@ -27,7 +27,7 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	defer func() {
 		if *withEvents {
 			y := time.Now().Year()
-			rep, err := a.runEventsUpdate(ctx, events.New(a.db), []int{y - 1, y}, *download, 0)
+			rep, err := a.runEventsUpdate(ctx, events.New(a.db), []int{y - 1, y}, *download, 0, false)
 			if a.json && rep != nil {
 				a.emit(rep)
 			} else if rep != nil {

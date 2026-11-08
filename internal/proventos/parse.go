@@ -125,9 +125,14 @@ func groupLines(words []pdftext.Word) []line {
 const rightColX = 240
 
 var (
-	dateRe  = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}$`)
-	isinRe  = regexp.MustCompile(`^BR[A-Z0-9]{10}$`)
-	valueRe = regexp.MustCompile(`^\d{1,3}(\.\d{3})*,\d+$|^\d+\.\d+$`)
+	// dd/mm/yyyy (current forms) or M/D/YYYY with an optional 12-hour time
+	// (forms generated until early 2023 printed .NET US-culture timestamps,
+	// e.g. "2/15/2023 12:00:00 AM").
+	dateRe = regexp.MustCompile(`^\d{1,2}/\d{1,2}/\d{4}(\s+\d{1,2}:\d{2}:\d{2}\s*[AP]M)?$`)
+	isinRe = regexp.MustCompile(`^BR[A-Z0-9]{10}$`)
+	// "43,19151884000", "1.234,56", "1412,877" (no thousands separator) or
+	// "0.16603820000" (installments table).
+	valueRe = regexp.MustCompile(`^\d+(\.\d{3})*,\d+$|^\d+\.\d+$`)
 	intRe   = regexp.MustCompile(`^\d+$`)
 )
 
@@ -380,7 +385,7 @@ func parseRows(body []line, cols columns, problem func(string, ...any)) []Line {
 		// installments table) and, in some real reports, for "A Vista" rows
 		// whose date the company has not fixed yet. Both are legitimate: the
 		// date stays unset; only data-com matters for price adjustment.
-		if date := strings.Join(r[6].parts, ""); date != "" {
+		if date := strings.Join(r[6].parts, " "); date != "" {
 			if ln.PaymentDate, err = parseDate(date); err != nil {
 				problem("ISIN %s: data de pagamento: %v", ln.ISIN, err)
 			}
@@ -460,14 +465,24 @@ func validate(rep *Report, problem func(string, ...any)) {
 	}
 }
 
+// parseDate accepts "dd/mm/yyyy" and the legacy "M/D/YYYY h:mm:ss AM"
+// (US order whenever a time component is present).
 func parseDate(s string) (civil.Date, error) {
 	s = strings.TrimSpace(s)
 	if !dateRe.MatchString(s) {
 		return civil.Date{}, fmt.Errorf("%q is not dd/mm/yyyy", s)
 	}
-	d, err := civil.Parse(s[6:10] + "-" + s[3:5] + "-" + s[0:2])
+	fields := strings.Fields(s)
+	parts := strings.Split(fields[0], "/")
+	a, b, y := parts[0], parts[1], parts[2]
+	usOrder := len(fields) > 1 // a time component means .NET US culture
+	day, month := a, b
+	if usOrder {
+		day, month = b, a
+	}
+	d, err := civil.Parse(fmt.Sprintf("%s-%02s-%02s", y, month, day))
 	if err != nil {
-		return civil.Date{}, err
+		return civil.Date{}, fmt.Errorf("%q: %w", s, err)
 	}
 	return d, nil
 }

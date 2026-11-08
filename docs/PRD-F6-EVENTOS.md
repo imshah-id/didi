@@ -300,6 +300,11 @@ Proventos) e 110 PDFs; cada um alterou o desenho ou um default acima.
 | Um documento da categoria era um **anexo livre da companhia** (Panatlantica, "Anexo 5.3.1 do Manual do Emissor"), não o formulário | Fica `pendente` com motivo — exatamente o comportamento desejado |
 | O endpoint `rad.cvm.gov.br` devolve a **página HTML** em vez do PDF muito mais vezes em conexões reutilizadas e com `gzip` (2/6 contra 5/6 sem keep-alive e sem compressão) | Cliente com uma conexão por requisição, `Accept-Encoding: identity`, 4 tentativas; de 6/30 para 40/40 PDFs obtidos |
 | Detector: MGLU3 10:1 em 27/05/2024 tem razão abertura/fechamento 9,72 (−2,8 %) | Tolerância ±4 % e comparação também com o fechamento seguinte; achou MGLU3 10:1, WEGE3 1:2 (28/04/2021) e BBAS3 1:2 (16/04/2024) sem falso positivo em PETR4, VALE3, ITSA4 |
+| Formulários até o início de 2023 imprimem datas em cultura .NET americana com hora (`2/15/2023 12:00:00 AM`, três palavras) em todos os campos de data | Parser aceita `M/D/YYYY h:mm:ss AM/PM` (ordem americana só quando há hora); 190 documentos de 2022–2023 saíram de pendente |
+| 110 documentos de 2022–2023 são **stubs de 2.048 bytes** (só a página "Índice"), servidos assim de forma consistente pela CVM | Pendentes com nota explícita; não há o que extrair |
+| Valores ≥ R$ 1.000 vêm sem separador de milhar (`1412,87700000000`; debêntures e ações de alto valor unitário) | Regex de valor aceita inteiros sem pontos |
+| Companhias **refazem o formulário** a cada mudança de cronograma, repetindo os mesmos proventos sob protocolos novos (431 de 2.346 eventos na carga 2025–2026); e corrigem valores na 11ª casa em reapresentações (42 pares) | Importação pula `(ISIN, data-com, valor)` já confirmado; `didi events dedup` saneia e lista quase-duplicatas. A regra de "conflito por mesmo ISIN e data-com" do §6 **não vale**: um anúncio traz vários proventos distintos com a mesma data-com |
+| Vários proventos com a mesma data ex | Um único fator `(Pcom − ΣD)/Pcom` por data ex, convenção de mercado, em vez de fatores multiplicados |
 
 Prova do parser: **107/108 relatórios** extraídos sem pendência (99 %; meta ≥ 95 %).
 

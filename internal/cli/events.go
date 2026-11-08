@@ -111,7 +111,7 @@ type eventsUpdateReport struct {
 // runEventsUpdate downloads the IPE indexes for the years, imports them,
 // fetches and imports new documents. Shared by `events update` and
 // `update --events`.
-func (a *app) runEventsUpdate(ctx context.Context, ev *events.Service, years []int, fetch bool, limit int) (*eventsUpdateReport, error) {
+func (a *app) runEventsUpdate(ctx context.Context, ev *events.Service, years []int, fetch bool, limit int, retryPending bool) (*eventsUpdateReport, error) {
 	rep := &eventsUpdateReport{}
 	var client *cvmsource.Client
 	if fetch {
@@ -138,7 +138,7 @@ func (a *app) runEventsUpdate(ctx context.Context, ev *events.Service, years []i
 		}
 		rep.Indexes = append(rep.Indexes, ir)
 	}
-	opts := events.ProcessOptions{Limit: limit, Log: a.stderr}
+	opts := events.ProcessOptions{Limit: limit, Log: a.stderr, RetryPending: retryPending}
 	if client != nil {
 		opts.Fetcher = client
 	}
@@ -156,6 +156,7 @@ func (a *app) eventsUpdate(ctx context.Context, ev *events.Service, args []strin
 	yearsFlag := fs.String("years", "", "comma-separated years (default: current and previous)")
 	noFetch := fs.Bool("no-fetch", false, "do not download; import only indexes and PDFs already on disk")
 	limit := fs.Int("limit", 0, "max documents to process in this run (0 = all)")
+	retryPending := fs.Bool("retry-pending", false, "re-parse documents left pending (after a parser fix)")
 	if _, ok := a.parse(fs, args); !ok {
 		return 2
 	}
@@ -172,7 +173,7 @@ func (a *app) eventsUpdate(ctx context.Context, ev *events.Service, args []strin
 			years = append(years, y)
 		}
 	}
-	rep, err := a.runEventsUpdate(ctx, ev, years, !*noFetch, *limit)
+	rep, err := a.runEventsUpdate(ctx, ev, years, !*noFetch, *limit, *retryPending)
 	if a.json && rep != nil {
 		a.emit(rep)
 	}
