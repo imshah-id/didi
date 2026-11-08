@@ -221,6 +221,8 @@ próprio antes de começar.
 - Série ajustada calculada sob demanda, **nunca substituindo** a série bruta.
 - Tool MCP `get_adjusted_history` separada, com fator de ajuste explícito por data.
 - Reconciliação assistida de trocas de ticker (proposta → confirmação manual).
+- Estudo de fontes concluído em 08/11/2026: [EVENTOS-CORPORATIVOS.md](EVENTOS-CORPORATIVOS.md)
+  (CVM dados abertos como fonte primária; site da B3 só para conferência manual).
 
 ### Fase 7 — Integração com a plataforma
 
