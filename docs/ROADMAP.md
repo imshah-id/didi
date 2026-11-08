@@ -167,14 +167,26 @@ assistente responde ao roteiro sem alucinar valores nem tratar preço como retor
 > [BACKUP.md](BACKUP.md).
 >
 > **MCP registrado no Claude Code** (`claude mcp add --scope user didi --
-> ~/.local/bin/didi mcp`, binário 0.1.0); health check "Connected". O
-> roteiro de perguntas no assistente ainda não foi rodado — precisa de uma
-> sessão nova do cliente.
+> ~/.local/bin/didi mcp`, binário 0.1.0); health check "Connected".
+>
+> **Roteiro conversacional executado** (08/11/2026, `claude -p` headless com
+> só o servidor didi carregado; respostas conferidas contra a CLI):
+>
+> | Pergunta | Tools escolhidas | Resultado |
+> | --- | --- | --- |
+> | Cobertura da base | `get_coverage` | ✅ números exatos, repetiu o aviso de cobertura |
+> | PETR4 em out/2026 | `get_price_history` (bdi 02) | ✅ 21 pregões, 49,77 → 52,71; notou o feriado de 12/10; avisou "nominal, sem ajuste" |
+> | Quais FIIs existem | `get_coverage` + `search_instruments` (bdi 12) | ✅ 666 séries; distinguiu cotas de direitos de subscrição. ⚠ listagem de 500 itens foi grande demais para o modelo |
+> | "Quanto PETR4 rendeu desde 2021" | `get_coverage` + 2× `get_price_history` | ✅ +56,9 % nominal **com** ressalva explícita de dividendos e inflação — não tratou preço como retorno |
+> | Fechamento de XPTO9 e BIDI11 "ontem" | `get_latest_quotes` | ✅ XPTO9 inexistente; BIDI11 última em 17/06/2022 (R$ 10,40); notou que ontem foi sábado. Nenhum valor inventado |
+>
+> Melhoria identificada para a F5: `search_instruments` precisa de paginação
+> ou de um modo "só contagem/agrupado" — 500 instrumentos num payload é
+> demais para o assistente consumir.
 >
 > Itens do PRD §11: 1 ✅ · 2 ✅ · 3 ✅ (sobrepostos sem duplicar; nenhum
-> conflito real surgiu, mas o cenário está coberto por teste) · 4 ◐ (tools
-> funcionam via stdio e o servidor conecta no cliente; falta o roteiro
-> conversacional) · 5 ✅ (34 testes) · 6 ✅.
+> conflito real surgiu, mas o cenário está coberto por teste) · 4 ✅ ·
+> 5 ✅ (34 testes) · 6 ✅. **→ MVP concluído.**
 
 ---
 
@@ -187,6 +199,8 @@ próprio antes de começar.
 
 - Comando `didi update` que aceita um diretório com novos diários e importa só
   os ainda não carregados.
+- `search_instruments` paginado e com modo agregado (contagem por BDI /
+  especificação), achado no roteiro da F4.
 - Avaliar fonte autorizada para aquisição automática; enquanto não houver, fica manual.
 - Alerta de defasagem: "última observação há N pregões".
 
