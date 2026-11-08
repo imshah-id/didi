@@ -147,10 +147,17 @@ sob vários BDIs (ON em 02, 07, 08, 10 e 58; DRN em 02 e 34; CI em 05, 12,
 13, 14 e 58), e a posição é por ISIN, então a classe tem de ser estável
 entre lote-padrão, fracionário e os demais. O **primeiro token** da
 especificação normalizada (sem espaços à direita, antes de `*`) dá o tipo;
-o BDI só desdobra `CI`. A tabela fica em código e no PRD-F11 §10; o que
-não casar, ou um ISIN que caia em mais de uma classe, é **`desconhecida`**,
-nunca palpite. ETFs de renda fixa têm tributação própria e **não se
-distinguem** na base: a classe `etf` carrega esse aviso.
+o BDI 10 força `direito` ou `recibo` (recibos de subscrição vêm com token
+`ON`/`PN` e não são ações para PM nem isenção); e `CI` é desdobrada pelo
+**histórico de BDIs do ISIN**, não pelo BDI da linha, porque **a B3
+reclassificou Fiagros e FIIs para o BDI 14 a partir de 28/10/2025**
+(45 ISINs de cotas em mais de um BDI na base de 08/11/2026): esteve no 12
+→ `fii`; senão no 13 → `fiagro`; senão no 14 → `etf`; senão
+`desconhecida`. Resta um ambíguo (VHFA11). A classe `etf` carrega aviso
+duplo: ETFs de renda fixa têm tributação própria e fundos listados após
+out/2025 direto no BDI 14 podem ser Fiagro ou FII. A tabela fica em código
+e no PRD-F11 §10.1, com **reconferência obrigatória na F11.3**; o que não
+casar é **`desconhecida`**, nunca palpite.
 
 ### D4 — Visibilidade: carteira exposta ao assistente por default, com desligamento
 

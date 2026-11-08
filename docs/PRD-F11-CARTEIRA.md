@@ -189,7 +189,7 @@ continua valorizado pelo último fechamento, com aviso por posição.
 | Custo | Preço médio incluindo custos informados; nunca estimar custos | Convenção da Receita; estimar seria inventar |
 | Caixa | Implícito (3.4), a 0 % | Honesto para quem só registra negócios, fiel para quem registra tudo |
 | Proventos | Estimados pelos eventos confirmados × posição na data-com; JCP líquido do IRRF por tabela datada, demais brutos; `provento_recebido` sobrepõe | Reaproveita a F6; o caixa deve ser o da conta; o extrato real vale mais |
-| Classes de ativo | `acao`, `unit`, `bdr`, `fii`, `fiagro`, `etf`, `direito`, `bonus` pelo primeiro token da `especi` normalizada, com `codbdi` só para desdobrar `CI`; tabela fechada em código (§10 item 7); o que não casa, ou ISIN em mais de uma classe, é `desconhecida` | Classe errada induz erro fiscal (isenção por volume só vale para ações); a classe tem de ser estável por ISIN entre BDIs; nunca palpite |
+| Classes de ativo | `acao`, `unit`, `bdr`, `fii`, `fiagro`, `etf`, `direito`, `recibo`, `bonus` pelo primeiro token da `especi` normalizada; BDI 10 força direito/recibo; `CI` pelo **histórico de BDIs do ISIN** com precedência 12 > 13 > 14; tabela fechada em código (§10.1); o que não casa é `desconhecida` | Classe errada induz erro fiscal (isenção por volume só vale para ações); a B3 moveu Fiagros e FIIs para o BDI 14 em 2025–2026, então o BDI da linha não basta; nunca palpite |
 | Frações | ⌊⌋ + fração pendente até `venda_fracao` | É o que acontece na custódia |
 | Data | Data do negócio (não liquidação D+2), inclusive para a posição na data-com | O direito ao provento é de quem comprou até a data-com |
 | Quantidades | Inteiras | Custódia da B3 é em unidades inteiras |
@@ -231,7 +231,7 @@ Continuam a numeração dos PRDs anteriores (último: RF-28).
 - **RF-38** Comparação com benchmark e retorno real reaproveitando F9/F9.1
   sobre a série de TWR.
 - **RF-39** Vendas por mês e classe (§10.1: `acao`, `unit`, `bdr`, `fii`,
-  `fiagro`, `etf`, `direito`, `bonus`, `desconhecida`), com resultado
+  `fiagro`, `etf`, `direito`, `recibo`, `bonus`, `desconhecida`), com resultado
   realizado — insumo, não imposto (declarado em `notes`).
 - **RF-40** Portas: CLI, MCP (leitura), HTTP (leitura), `pkg/didi`; CSV
   (`--csv`/`format=csv`) nas respostas tabulares.
@@ -350,22 +350,38 @@ token. O mesmo tipo aparece sob vários BDIs (ON em 02, 07, 08, 10, 58; DRN
 em 02 e 34; DRE em 02 e 36; DR1–3 em 02 e 35), então o BDI **não** define a
 classe — só desdobra `CI`.
 
-| Primeiro token da `especi` | BDIs vistos | Classe |
+**Fato que muda a regra para cotas:** a B3 **reclassificou Fiagros e FIIs
+para o BDI 14** a partir de 28/10/2025 (XPCA11 e SNAG11 saíram do 13 em
+30/10/2025; BTRA11 e BTAL11 saíram do 12 em nov/2025 e fev/2026). Em
+08/11/2026, 45 ISINs de cotas aparecem em mais de um BDI, só 3 ainda têm
+observação no BDI 13 em 2026 e o BDI 58 é transitório (ESUD11 passou por
+14 e 58; HSRE11 por 58 e 12). O BDI 14 **não é "ETF"**: reúne ETFs,
+Fiagros e parte dos FIIs. Por isso a classe de `CI` usa o **histórico do
+ISIN** com precedência, não o BDI da linha.
+
+| Regra (nesta ordem) | BDIs vistos | Classe |
 | --- | --- | --- |
-| `ON`, `PN`, `PNA`–`PNF` | 02, 07, 08, 10, 58 | `acao` |
+| BDI 10 com primeiro token `DIR` | 10 | `direito` |
+| BDI 10 com qualquer outro token (recibos de subscrição: `ON REC NM`, `PN REC NN2`; tickers terminados em 9 ou 10, como BBDC10, ESPA9) | 10 | `recibo` |
+| `DIR` fora do BDI 10 | 12, 13, 35 | `direito` |
+| `ON`, `PN`, `PNA`–`PNF` | 02, 07, 08, 58 | `acao` |
 | `UNT` | 02, 08, 35 | `unit` |
 | `DRN`, `DRE`, `DR1`, `DR2`, `DR3` | 02, 34, 35, 36 | `bdr` |
-| `CI` | 12 | `fii` |
-| `CI` | 13 | `fiagro` |
-| `CI` | 14 | `etf` — aviso: ETFs de renda fixa (IMAB11, B5P211…) têm tributação própria e não se distinguem na base |
-| `CI` | 05, 58 | `desconhecida` |
-| `DIR` | 10, 12, 13, 35 | `direito` |
+| `CI` e o ISIN **alguma vez** esteve no BDI 12 | 12 (→ 14, 58) | `fii` |
+| `CI`, nunca no 12, alguma vez no 13 | 13 (→ 14) | `fiagro` |
+| `CI`, nunca no 12 nem no 13, alguma vez no 14 | 14 | `etf` — aviso duplo: ETFs de renda fixa (IMAB11, B5P211…) têm tributação própria; fundos listados após out/2025 direto no BDI 14 podem ser Fiagro ou FII |
+| `CI` só em 05 ou 58 | 05, 58 | `desconhecida` |
 | `BNS` | 22 | `bonus` |
 | `FIDC`, `FID`, `CPA`, `TPR`, `IBO/`, `SML)` e qualquer outro | 02, 08, 14, 58 | `desconhecida` |
 
-Um ISIN cujas linhas de `instruments` caiam em mais de uma classe é
+Com a precedência, resta **um** ISIN ambíguo (VHFA11, `BRVHFACTF008`,
+que passou por 12, 13 e 14) — classificado como `fii` pela regra, com o
+histórico declarado. Nenhum ETF conhecido é afetado: ETF nunca aparece em
+12 ou 13. Um ISIN que, fora de `CI`, caia em mais de uma classe é
 `desconhecida` com aviso. A tabela vive em código com teste sobre estes
-pares; novo tipo na fonte cai em `desconhecida` até ser classificado aqui.
+pares e sobre os casos XPCA11, BTRA11, ESUD11, VHFA11 e BBDC10; novo tipo
+na fonte cai em `desconhecida` até ser classificado aqui. **Reconferir na
+F11.3** contra a base do dia: a B3 pode mover BDIs de novo.
 
 ## 11. Decisões que merecem ADR
 
