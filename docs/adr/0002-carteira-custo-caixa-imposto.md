@@ -152,10 +152,13 @@ o BDI 10 força `direito` ou `recibo` (recibos de subscrição vêm com token
 **histórico de BDIs do ISIN**, não pelo BDI da linha, porque **a B3
 reclassificou Fiagros e FIIs para o BDI 14 a partir de 28/10/2025**
 (45 ISINs de cotas em mais de um BDI na base de 08/11/2026): esteve no 12
-→ `fii`; senão no 13 → `fiagro`; senão no 14 → `etf`; senão
-`desconhecida`. Resta um ambíguo (VHFA11). A classe `etf` carrega aviso
-duplo: ETFs de renda fixa têm tributação própria e fundos listados após
-out/2025 direto no BDI 14 podem ser Fiagro ou FII. A tabela fica em código
+→ `fii`; senão no 13 → `fiagro`; senão no 14 antes de 28/10/2025 →
+`etf`; senão no 14 só depois dessa data → **`cota`** (tipo não
+determinável pela base, pois o BDI 14 passou a receber ETFs, Fiagros e
+FIIs novos lado a lado — 61 ISINs em 08/11/2026 — com classe fixável pela
+pessoa); senão `desconhecida`. Resta um ambíguo (VHFA11). A classe `etf`
+carrega o aviso de que ETFs de renda fixa têm tributação própria e não se
+distinguem na base. A tabela fica em código
 e no PRD-F11 §10.1, com **reconferência obrigatória na F11.3**; o que não
 casar é **`desconhecida`**, nunca palpite.
 
