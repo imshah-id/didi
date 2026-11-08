@@ -387,7 +387,8 @@ próprio antes de começar.
 > rentabilidade (TWR, MWR, benchmark F9, real F9.1) **derivados sob
 > demanda** dos preços e dos eventos confirmados da base. Defaults
 > propostos: custo médio da Receita, caixa implícito a 0 %, proventos
-> estimados pelos eventos (JCP líquido de 15 %), frações pendentes até a
+> estimados pelos eventos (JCP líquido do IRRF por tabela datada, demais
+> brutos), frações pendentes até a
 > venda em leilão, imposto **fora do cálculo** (só insumos), tools MCP de
 > leitura ligadas com `--no-portfolio` para esconder. Três fatias: F11.1
 > livro e posição (schema v4), F11.2 rentabilidade e portas, F11.3 extrato

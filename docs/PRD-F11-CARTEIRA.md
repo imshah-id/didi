@@ -96,7 +96,9 @@ data ex, usando o mesmo fator da série ajustada:
 - bonificação aumenta o custo total pelo **valor unitário atribuído** quando
   o evento o traz (`detail_json`), e por zero com aviso quando não traz — é a
   regra da Receita para custo de ações bonificadas, e a pessoa pode corrigir
-  por uma movimentação manual.
+  por uma movimentação manual. O caso **sem valor será o comum** (as
+  bonificações da F6 vêm do detector ou de cadastro manual); somar zero dá
+  PM menor e ganho realizado maior, erro conservador.
 
 Eventos `proposto`, `rejeitado` ou `cancelado` nunca entram. A resposta
 declara `events_applied` (ids), como a série ajustada declara
@@ -129,11 +131,14 @@ carteira tinha posição: valor estimado = quantidade na data-com × valor
 bruto por unidade. Crédito no caixa na **data de pagamento** (ou na data
 ex, declarado, quando o evento não tem data de pagamento).
 
-- `dividendo` e `rendimento`: bruto (isentos para pessoa física na regra
-  vigente até 2025; a tributação de dividendos a partir de 2026 depende do
-  total recebido, que o Didi não conhece — por isso **bruto, declarado**).
-- `jcp`: líquido de 15 % retidos na fonte — regra estável, declarada em
-  `notes`.
+- `dividendo` e `rendimento`: **bruto, declarado**. A retenção da Lei
+  15.270/2025 só ocorre quando a mesma companhia paga mais de R$ 50 mil à
+  pessoa no mês, somando posições que podem estar fora da base, com base
+  de cálculo ainda controversa; aplicá-la seria palpite.
+- `jcp`: **líquido do IRRF pela alíquota vigente na data de pagamento**,
+  de uma tabela datada no código (15 % até 31/12/2025; 17,5 % desde
+  01/01/2026, LC 224/2025), declarada em `notes`. Retenção mecânica, não
+  apuração de imposto (ADR-0002 D3).
 - `provento_dinheiro` (tipo genérico da CVM): bruto, com aviso.
 
 Uma movimentação `provento_recebido` com o mesmo ISIN e data de pagamento
@@ -147,6 +152,11 @@ reduzido nas vendas pelo PM vigente — a convenção da Receita Federal para
 pessoa física. Lotes (FIFO/LIFO) ficam fora: não são usados no Brasil e
 complicariam o modelo sem comprador.
 
+**Premissa:** o PM fiscal é por CPF, somando todas as corretoras. O PM da
+carteira só coincide com ele quando a carteira contém **todas** as posições
+do CPF; a resposta chama de "PM da carteira", não de "PM fiscal", e a
+documentação explica a diferença.
+
 Custos (corretagem, emolumentos, ISS) entram pela coluna `fees` da
 movimentação, se informados; **nunca são estimados**. O extrato de
 negociação da B3 não os traz; a nota de corretagem traz.
@@ -157,7 +167,7 @@ negociação da B3 não os traz; a nota de corretagem traz.
 | --- | --- | --- |
 | Valor da carteira em t | Σ posição × fechamento em t + caixa | Sem fechamento em t (não negociou), usa o **último anterior** e conta `stale_days` por posição |
 | Resultado | não realizado (valor − custo das posições abertas), realizado (vendas), proventos (recebidos ou estimados) | Em R$ e em % do custo |
-| **TWR** | Encadeamento diário: `Π (V_t − F_t) / V_{t−1} − 1`, com F_t os fluxos externos de t | Padrão para "como o gestor foi" — independe de quando a pessoa aportou |
+| **TWR** | Encadeamento diário com fluxos no **início do dia**: `Π V_t / (V_{t−1} + F_t) − 1`, com F_t os fluxos externos de t; no primeiro dia `V_{t−1} = 0` e o denominador é o aporte | Padrão para "como o gestor foi" — independe de quando a pessoa aportou |
 | **MWR (XIRR)** | Taxa que zera o VPL dos fluxos externos e do valor final, dias/365,25 | "Como o meu dinheiro foi"; bissecção com fallback declarado quando não converge |
 | CAGR, volatilidade, drawdown | Sobre a série diária de TWR, reutilizando `internal/analytics` | Mesmas convenções da F7 |
 | vs. benchmark | Série de TWR alinhada a CDI/BOVA11 pela F9 | Beta/correlação omitidos vs. taxas, como hoje |
@@ -178,7 +188,8 @@ continua valorizado pelo último fechamento, com aviso por posição.
 | Motivo | Obrigatório para cancelar; opcional para criar | Criar é registrar um fato da própria pessoa |
 | Custo | Preço médio incluindo custos informados; nunca estimar custos | Convenção da Receita; estimar seria inventar |
 | Caixa | Implícito (3.4), a 0 % | Honesto para quem só registra negócios, fiel para quem registra tudo |
-| Proventos | Estimados pelos eventos confirmados × posição na data-com; `provento_recebido` sobrepõe | Reaproveita a F6; o extrato real vale mais |
+| Proventos | Estimados pelos eventos confirmados × posição na data-com; JCP líquido do IRRF por tabela datada, demais brutos; `provento_recebido` sobrepõe | Reaproveita a F6; o caixa deve ser o da conta; o extrato real vale mais |
+| Classes de ativo | `acao`, `unit`, `bdr`, `fii`, `etf` por `codbdi` + `especi` da base, tabela fechada em código; o que não casa é `desconhecida` | Classe errada induz erro fiscal (isenção por volume só vale para ações); nunca palpite |
 | Frações | ⌊⌋ + fração pendente até `venda_fracao` | É o que acontece na custódia |
 | Data | Data do negócio (não liquidação D+2), inclusive para a posição na data-com | O direito ao provento é de quem comprou até a data-com |
 | Quantidades | Inteiras | Custódia da B3 é em unidades inteiras |
@@ -322,6 +333,8 @@ aberta), alocação-alvo e rebalanceamento sugerido (ADR-0001).
 | 4 | Bonificação sem valor atribuído no evento | Custo zero com aviso + movimentação manual de ajuste | Não |
 | 5 | Privacidade: a carteira passa a existir no mesmo arquivo que vai para o MCP e para a API HTTP | `--no-portfolio` no MCP; HTTP já é só loopback; documentar | Não |
 | 6 | Imposto é a próxima pergunta natural ("quanto devo de DARF?") | Fora desta fase; se vier, ADR própria antes de código | — |
+| 7 | **Tabela de classes** (`codbdi` × `especi` → classe) não existe em nenhum documento | Levantar os BDIs e especificações reais da base (`didi search --group-by codbdi`) e fixar a tabela neste PRD antes da F11.3; `desconhecida` para o resto | F11.3 (relatório de vendas), não F11.1 |
+| 8 | Alíquota de IRRF do JCP muda por lei | Tabela datada no código com teste por data; `notes` cita a vigência usada | Não |
 
 Nenhuma bloqueia o início da F11.1.
 

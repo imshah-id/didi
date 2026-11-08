@@ -21,12 +21,19 @@ F11.1.
 Fatos que pesam:
 
 1. **Fiscal.** Para pessoa física no Brasil, o custo de aquisição de ações é
-   o **preço médio ponderado**, incluindo custos de corretagem e
-   emolumentos, reduzido nas vendas pelo PM vigente; não há escolha de
-   lotes (FIFO/LIFO). Regras de alíquota, isenção por volume vendido,
-   compensação de prejuízo e tributação de dividendos **mudam** (2026
-   trouxe dividendos tributados acima de um total mensal que depende de
-   tudo o que a pessoa recebe, não só do que está no Didi).
+   o **preço médio ponderado por CPF**, somando todas as corretoras,
+   incluindo custos de corretagem e emolumentos, reduzido nas vendas pelo
+   PM vigente; não há escolha de lotes (FIFO/LIFO). Regras de alíquota,
+   isenção por volume vendido (só para ações), compensação de prejuízo e
+   tributação de proventos **mudam**: o IRRF sobre JCP foi 15 % até 2025,
+   a MP 1.303/2025 chegou a propor 20 % e a LC 224/2025 fixou **17,5 % a
+   partir de 01/01/2026** — três movimentos em dois anos; a Lei 15.270/2025
+   criou retenção sobre dividendos quando **uma mesma companhia** paga a
+   uma mesma pessoa física acima de R$ 50 mil no mês, além do IRPFM anual
+   sobre a renda total, com base de cálculo ainda controversa e
+   judicialização em curso. O que escapa ao Didi: posições da mesma
+   companhia fora da base, a renda total da pessoa e o desfecho dessas
+   controvérsias.
 2. **Operacional.** A custódia da B3 é em quantidades inteiras; eventos
    sobre ações geram frações que a companhia vende em leilão e credita em
    dinheiro depois. A nota de corretagem traz custos; o extrato de
@@ -61,9 +68,22 @@ Quatro decisões, cada uma com alternativas consideradas.
 
 **Decisão: A.** Custos entram só pela coluna `fees` da movimentação; sem
 ela, PM sem custos e a resposta declara `fees_informed: false` por posição.
-Bonificação soma ao custo o valor unitário atribuído quando o evento o traz;
-sem ele, soma zero com aviso. Frações geradas por eventos ficam pendentes
-(quantidade não inteira exposta como tal) até uma `venda_fracao` da pessoa.
+
+**Premissa declarada:** o PM é calculado por **carteira × ISIN**. Ele só
+coincide com o PM fiscal quando **uma carteira equivale a um CPF e contém
+todas as posições dele**, em todas as corretoras. Duas carteiras do mesmo
+CPF com o mesmo ISIN, ou posições fora do Didi, fazem o PM divergir do
+fiscal; a documentação diz isso e a resposta não afirma "PM fiscal", só
+"PM da carteira".
+
+Bonificação soma ao custo o valor unitário atribuído quando o evento o
+traz; sem ele, soma zero com aviso. **O caso sem valor será o comum**: as
+bonificações da F6 vêm do detector ou de cadastro manual, e o `detail_json`
+dos eventos da CVM guarda período-base, exercício e forma de pagamento, não
+o custo atribuído. O efeito de somar zero é PM menor e, portanto, ganho
+realizado maior — erro **conservador**, corrigível por movimentação manual
+de ajuste de custo. Frações geradas por eventos ficam pendentes (quantidade
+não inteira exposta como tal) até uma `venda_fracao` da pessoa.
 
 ### D2 — Caixa: implícito, a zero por cento
 
@@ -77,12 +97,30 @@ sem ele, soma zero com aviso. Frações geradas por eventos ficam pendentes
 `implicit: true|false` por fluxo e `notes` com "caixa a 0 %". Uma opção
 `--cash-mode none` pode oferecer A para quem quer só variação de preço;
 B é o próprio C com aportes registrados. Proventos entram no caixa como
-**estimativa** pelos eventos confirmados × posição na data-com, na data de
-pagamento; `provento_recebido` registrado pela pessoa sobrepõe a
-estimativa e a resposta mostra `estimated` e `recorded` separados. JCP
-entra líquido de 15 % retidos na fonte (regra estável, declarada);
-dividendos e rendimentos entram brutos (a tributação de dividendos depende
-do total mensal da pessoa, que o Didi não conhece).
+**estimativa** pelos eventos confirmados × posição na data-com, na **data
+de pagamento** (ou na data ex, declarado, quando o evento não tem data de
+pagamento); `provento_recebido` registrado pela pessoa sobrepõe a
+estimativa e a resposta mostra `estimated` e `recorded` separados.
+
+Valor creditado: o caixa deve refletir o que cai na conta, então
+
+- **JCP** entra **líquido do IRRF**, pela alíquota **vigente na data de
+  pagamento**, lida de uma **tabela datada** no código (15 % até
+  31/12/2025; 17,5 % desde 01/01/2026, LC 224/2025) e declarada em `notes`
+  com a vigência usada. A alternativa "JCP bruto como os demais" foi
+  rejeitada: subestimaria sistematicamente o erro de caixa em carteiras
+  com ITSA4, BBAS3 e afins, sem ganho de honestidade — a retenção é
+  mecânica e certa.
+- **Dividendos e rendimentos** entram **brutos**. A retenção da Lei
+  15.270/2025 depende de a mesma companhia ter pago mais de R$ 50 mil à
+  pessoa no mês somando posições que podem estar fora da base, de uma base
+  de cálculo ainda controversa e de controvérsia judicial; aplicá-la seria
+  palpite. `notes` avisa que o valor é bruto.
+
+Convenção de fluxo: fluxos externos ocorrem no **início do dia**; o retorno
+do dia é `V_t / (V_{t−1} + F_t) − 1`. No primeiro dia da carteira
+`V_{t−1} = 0` e o denominador é o aporte (implícito ou não), o que mantém a
+fórmula definida.
 
 ### D3 — Imposto: fora do cálculo; insumos, sim
 
@@ -92,9 +130,22 @@ do total mensal da pessoa, que o Didi não conhece).
 | B | **Insumos declarados**: vendas por mês e por classe (ações, FIIs, ETFs, BDRs), resultado realizado pelo PM, proventos por tipo, PM por posição — com `notes` dizendo que não é apuração de imposto | Tudo o que o Didi sabe com certeza; serve de entrada para quem calcula (pessoa, contador, outro programa) | Não responde "quanto devo"; a plataforma terá de calcular fora |
 | C | Nada sobre vendas | Zero risco | Joga fora um relatório que a base calcula com segurança |
 
-**Decisão: B.** O Didi não calcula imposto em nenhuma porta. Se a pergunta
+**Decisão: B.** O Didi não **apura** imposto em nenhuma porta. Aplicar a
+retenção na fonte do JCP por tabela datada (D2) **não é apuração**: é
+reproduzir mecanicamente o que a fonte pagadora já fez, para que o caixa
+seja o da conta; apuração é somar ganhos, aplicar isenções, compensar
+prejuízos e calcular o que falta pagar — isso fica fora. Se a pergunta
 vier, a apuração vive fora do módulo (como as recomendações na ADR-0001),
 consumindo `pkg/didi` ou a API HTTP, e assume sozinha as regras do ano.
+
+**Classes de ativo.** O relatório de vendas por classe exige classificar o
+ISIN, e classe errada induz erro fiscal (a isenção por volume vendido só
+vale para ações). A regra é **declarada e fechada**: por `codbdi` e
+`especi` da própria base (lote-padrão com especificação de ação, unit ou
+BDR → `acao`/`unit`/`bdr`; BDI de fundos imobiliários → `fii`; BDI de
+ETF → `etf`), com a tabela em código e documentada no PRD; o que não casar
+é **`desconhecida`**, nunca palpite. A tabela exata é decisão pendente do
+PRD-F11 (§10), a fixar com os BDIs reais da base.
 
 ### D4 — Visibilidade: carteira exposta ao assistente por default, com desligamento
 
@@ -104,10 +155,14 @@ consumindo `pkg/didi` ou a API HTTP, e assume sozinha as regras do ano.
 | B | Desligadas por default, `--portfolio` para ligar | Conservador | A feature principal da fase não funciona até a pessoa descobrir a flag |
 | C | Base separada para a carteira | Isolamento físico | Quebra o invariante "uma base, uma revisão, um backup"; a carteira precisa dos preços e eventos da mesma base |
 
-**Decisão: A**, com três salvaguardas: a API HTTP continua só em loopback
+**Decisão: A**, com quatro salvaguardas: a API HTTP continua só em loopback
 (e `--allow-remote` passa a avisar que expõe a carteira); nenhuma porta
 além da CLI e de `pkg/didi` escreve movimentações; `get_coverage` informa
-que a carteira existe (contagens e datas) sem valores.
+que a carteira existe (contagens e datas) sem valores — e **com
+`--no-portfolio` esse bloco também some**, senão o MCP revelaria que há
+carteira; e a documentação de backup passa a dizer que a cópia contém dado
+pessoal (a carteira vai no `VACUUM INTO` como as demais tabelas, por
+decisão: uma base, uma revisão, um backup).
 
 ## Consequências
 
@@ -121,14 +176,18 @@ que a carteira existe (contagens e datas) sem valores.
 - Negativas: a pergunta "quanto devo de DARF?" não tem resposta no Didi;
   "aporte implícito" é um conceito a explicar na documentação e nas tools;
   PM sem custos quando a pessoa importa só o extrato da B3 (declarado, mas
-  ainda assim menor que o real); caixa a 0 % subestima quem tem conta
-  remunerada.
-- Trabalho decorrente (se aceita): (a) F11.1 pode começar com o schema v4 e
-  o cálculo de posição; (b) descrições das tools de carteira com aviso
-  próprio (valores derivados de registros da pessoa; estimativas e
-  implícitos declarados) além do `AdviceCaveat`; (c) README e PRD §9 ganham
-  "fora do escopo: apuração de imposto" apontando para esta ADR; (d) aviso
-  em `didi serve --allow-remote`.
+  ainda assim menor que o real); PM por carteira diverge do fiscal quando a
+  carteira não é o CPF inteiro; caixa a 0 % subestima quem tem conta
+  remunerada; a tabela de IRRF do JCP precisa de manutenção a cada mudança
+  de lei (pequena, datada, testada); backups passam a conter dado pessoal.
+- Trabalho decorrente (se aceita): (a) F11.1 pode começar com o schema v4
+  (a base está em v3) e o cálculo de posição; (b) descrições das tools de
+  carteira com aviso próprio (valores derivados de registros da pessoa;
+  estimativas e implícitos declarados) além do `AdviceCaveat`; (c) README e
+  PRD §9 ganham "fora do escopo: apuração de imposto" apontando para esta
+  ADR; (d) aviso em `didi serve --allow-remote`; (e) `docs/BACKUP.md` passa
+  a avisar que a cópia contém a carteira; (f) tabela de classes por
+  `codbdi`/`especi` fixada no PRD-F11 antes da F11.3.
 
 ## Quando revisitar
 
@@ -152,3 +211,6 @@ que a carteira existe (contagens e datas) sem valores.
 - PRD §6 (nada inferido em silêncio) e §9 (fora do escopo).
 - Instrução Normativa RFB 1.585/2015, art. 59 (custo médio ponderado de
   ações para pessoa física) — conferir a redação vigente na implementação.
+- Lei Complementar 224/2025 (IRRF sobre JCP a 17,5 % a partir de 2026);
+  Lei 15.270/2025 (retenção sobre dividendos acima de R$ 50 mil/mês por
+  companhia e IRPFM) — conferir vigência e regulamentação na implementação.
