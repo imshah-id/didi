@@ -44,9 +44,11 @@ func New(svc *query.Service, version string) *mcp.Server {
 		Annotations: readOnly,
 		Description: "Find instruments (ticker + market + BDI code) observed in the base. 'text' matches a ticker prefix (PETR), a substring of the company short name (PETROBRAS) or an exact ISIN. " +
 			"The same ticker can appear more than once with different BDI codes (e.g. 02 = standard lot, 96 = odd lot, 12 = real-estate fund); they are different series. " +
-			"Returns first/last observed date and row count per instrument.",
+			"Returns first/last observed date and row count per instrument, plus 'total_matching'. Results are paginated: follow 'next_cursor' with the same arguments. " +
+			"To answer 'how many' or 'which kinds' questions, use 'group_by' (codbdi, especi or codbdi,especi) instead of listing: it returns counts per group and no instrument rows.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, *query.SearchResult, error) {
-		out, err := svc.SearchInstruments(ctx, query.SearchParams{Text: in.Text, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Limit: in.Limit})
+		out, err := svc.SearchInstruments(ctx, query.SearchParams{
+			Text: in.Text, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Limit: in.Limit, Cursor: in.Cursor, GroupBy: in.GroupBy})
 		return nil, out, err
 	})
 
@@ -127,10 +129,12 @@ func Run(ctx context.Context, svc *query.Service, version string) error {
 // --- tool inputs -----------------------------------------------------------
 
 type searchIn struct {
-	Text   string `json:"text,omitempty" jsonschema:"Ticker prefix, short-name substring or exact ISIN. Empty lists everything (up to limit)."`
-	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type code, e.g. 010 = cash market."`
-	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI code, e.g. 02 standard lot, 12 real-estate fund, 14 ETF/other funds, 96 odd lot."`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Max instruments to return (default 50, max 500)."`
+	Text    string `json:"text,omitempty" jsonschema:"Ticker prefix, short-name substring or exact ISIN. Empty lists everything (up to limit)."`
+	TpMerc  string `json:"tpmerc,omitempty" jsonschema:"Market type code, e.g. 010 = cash market."`
+	CodBDI  string `json:"codbdi,omitempty" jsonschema:"BDI code, e.g. 02 standard lot, 12 real-estate fund, 14 ETF/other funds, 96 odd lot."`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Instruments per page (default 50, max 500)."`
+	Cursor  string `json:"cursor,omitempty" jsonschema:"Opaque cursor from a previous page's next_cursor."`
+	GroupBy string `json:"group_by,omitempty" jsonschema:"Aggregate instead of listing: codbdi, especi or codbdi,especi. Returns 'groups' with counts and date ranges."`
 }
 
 type historyIn struct {

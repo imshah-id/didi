@@ -98,3 +98,34 @@ func Today() Date {
 	t := time.Now()
 	return Date{t.Year(), t.Month(), t.Day()}
 }
+
+// FromTime converts the calendar part of t.
+func FromTime(t time.Time) Date { return Date{t.Year(), t.Month(), t.Day()} }
+
+// AddDays returns d shifted by n calendar days.
+func (d Date) AddDays(n int) Date { return FromTime(d.Time().AddDate(0, 0, n)) }
+
+// Weekday of the date.
+func (d Date) Weekday() time.Weekday { return d.Time().Weekday() }
+
+// IsWeekend reports Saturday or Sunday.
+func (d Date) IsWeekend() bool {
+	wd := d.Weekday()
+	return wd == time.Saturday || wd == time.Sunday
+}
+
+// WeekdaysBetween lists the weekdays in (after, upTo], oldest first. It knows
+// nothing about exchange holidays: a weekday with no file is a holiday or a
+// not-yet-published day, and callers must treat its absence as normal.
+func WeekdaysBetween(after, upTo Date) []Date {
+	var out []Date
+	for d := after.AddDays(1); !d.After(upTo); d = d.AddDays(1) {
+		if !d.IsWeekend() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// WeekdaysSince counts weekdays in (d, today].
+func WeekdaysSince(d, today Date) int { return len(WeekdaysBetween(d, today)) }

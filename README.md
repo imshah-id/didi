@@ -22,9 +22,13 @@ go build -o didi ./cmd/didi
 # 2. Importe (TXT ou ZIP; o ZIP não precisa ser extraído)
 didi import ~/Downloads/COTAHIST_A2024.ZIP ~/Downloads/COTAHIST_D02032026.ZIP
 
+didi status                        # revisão, cobertura, defasagem em dias úteis, conflitos
+didi update                        # importa o que houver de novo em ~/.didi/incoming
+didi update --download             # + baixa da B3 os diários que faltam desde a última observação
 didi imports                       # histórico de cargas, contagens, revisão
 didi coverage [PETR4] [--by month] # o que a base tem
-didi search petr [--bdi 02]        # instrumentos por ticker, nome ou ISIN
+didi search petr [--bdi 02]        # instrumentos por ticker, nome ou ISIN (paginado)
+didi search --group-by codbdi      # quantos instrumentos por BDI / especificação
 didi query PETR4 --from 2024-01-01 --to 2024-03-31 [--all]
 didi latest PETR4 VALE3
 
@@ -45,6 +49,22 @@ Todos os comandos aceitam `--json`.
   arquivo original é copiado para `<data>/originals/`.
 - **Revisão**: um contador incrementado a cada carga que altera dados; toda
   resposta informa a revisão, e cursores de paginação são presos a ela.
+
+### Atualização
+
+`didi update [DIR]` importa todo `COTAHIST*.ZIP|TXT` de `DIR` (padrão
+`~/.didi/incoming`) que ainda não esteja na base (por SHA-256). Com
+`--download`, antes disso ele baixa de
+`bvmf.bmfbovespa.com.br/InstDados/SerHist/` o diário de cada dia útil desde a
+última observação — e também dos últimos ~10 dias sem observação, para
+apanhar arquivos publicados com atraso. Dia útil sem arquivo (feriado, ou
+ainda não publicado) é reportado como "não disponível", não como erro.
+
+O download é **opt-in**, sequencial, com pausa entre requisições e
+`User-Agent` identificado. A B3 restringe coleta automatizada na página de
+cotações históricas; o uso aqui é pessoal e equivalente a baixar manualmente.
+Se o intervalo passar de 30 dias úteis (`--max-days`), o comando recusa e
+sugere importar um mensal/anual.
 
 ### Particularidades da fonte já tratadas
 

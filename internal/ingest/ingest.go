@@ -475,6 +475,31 @@ func (im *Importer) preserve(abs, sum string) (string, error) {
 	return dst, nil
 }
 
+// Seen reports whether a file with identical content was already imported
+// successfully, and by which import.
+func (im *Importer) Seen(ctx context.Context, path string) (importID int64, seen bool, err error) {
+	sum, _, err := hashFile(path)
+	if err != nil {
+		return 0, false, err
+	}
+	err = im.db.QueryRowContext(ctx,
+		`SELECT id FROM imports WHERE sha256 = ? AND status = 'completed' ORDER BY id DESC LIMIT 1`, sum).Scan(&importID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return importID, err == nil, err
+}
+
+// SeenName reports whether a file with this base name was already imported
+// successfully. Cheaper than Seen (no hashing) and good enough to avoid
+// re-downloading a daily file.
+func (im *Importer) SeenName(ctx context.Context, name string) (bool, error) {
+	var n int
+	err := im.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM imports WHERE file_name = ? AND status = 'completed'`, name).Scan(&n)
+	return n > 0, err
+}
+
 func hashFile(path string) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {

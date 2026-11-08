@@ -18,7 +18,9 @@ func (a *app) cmdSearch(ctx context.Context, args []string) int {
 	fs := a.flags("search")
 	market := fs.String("market", "", "TPMERC filter, e.g. 010")
 	bdi := fs.String("bdi", "", "CODBDI filter, e.g. 02")
-	limit := fs.Int("limit", 50, "max rows")
+	limit := fs.Int("limit", 50, "rows per page")
+	cursor := fs.String("cursor", "", "continue from this cursor")
+	groupBy := fs.String("group-by", "", "aggregate instead of listing: codbdi | especi | codbdi,especi")
 	pos, ok := a.parse(fs, args)
 	if !ok {
 		return 2
@@ -27,7 +29,8 @@ func (a *app) cmdSearch(ctx context.Context, args []string) int {
 	if len(pos) > 0 {
 		text = pos[0]
 	}
-	res, err := query.New(a.db).SearchInstruments(ctx, query.SearchParams{Text: text, TpMerc: *market, CodBDI: *bdi, Limit: *limit})
+	res, err := query.New(a.db).SearchInstruments(ctx, query.SearchParams{
+		Text: text, TpMerc: *market, CodBDI: *bdi, Limit: *limit, Cursor: *cursor, GroupBy: *groupBy})
 	if err != nil {
 		return a.fail(err)
 	}
@@ -36,14 +39,24 @@ func (a *app) cmdSearch(ctx context.Context, args []string) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
+	if *groupBy != "" {
+		fmt.Fprintln(tw, "BDI\tSPEC\tINSTRUMENTS\tFIRST\tLAST")
+		for _, g := range res.Groups {
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", g.CodBDI, g.Especi, g.Instruments, g.FirstDate, g.LastDate)
+		}
+		tw.Flush()
+		fmt.Fprintf(a.stdout, "%d instruments match · revision %d\n", res.Total, res.Revision)
+		return 0
+	}
 	fmt.Fprintln(tw, "TICKER\tMKT\tBDI\tNAME\tSPEC\tISIN\tFIRST\tLAST\tROWS")
 	for _, in := range res.Instruments {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
 			in.CodNeg, in.TpMerc, in.CodBDI, in.NomRes, in.Especi, in.CodIsi, in.FirstDate, in.LastDate, in.Observations)
 	}
 	tw.Flush()
-	if res.Truncated {
-		fmt.Fprintln(a.stdout, "(truncated; raise --limit)")
+	fmt.Fprintf(a.stdout, "%d of %d matching · revision %d\n", len(res.Instruments), res.Total, res.Revision)
+	if res.NextCursor != "" {
+		fmt.Fprintf(a.stdout, "more: --cursor %s\n", res.NextCursor)
 	}
 	return 0
 }

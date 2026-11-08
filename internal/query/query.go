@@ -128,16 +128,41 @@ type SearchParams struct {
 	TpMerc string
 	CodBDI string
 	Limit  int
+	// Cursor continues a previous page (bound to the base revision).
+	Cursor string
+	// GroupBy, when set, returns aggregates instead of instruments:
+	// "codbdi", "especi" or "codbdi,especi".
+	GroupBy string
+}
+
+// SearchGroup is one aggregate row of a grouped search.
+type SearchGroup struct {
+	CodBDI      string     `json:"codbdi,omitempty"`
+	Especi      string     `json:"especi,omitempty"`
+	Instruments int64      `json:"instruments"`
+	FirstDate   civil.Date `json:"first_date"`
+	LastDate    civil.Date `json:"last_date"`
 }
 
 // SearchResult is the answer to SearchInstruments.
 type SearchResult struct {
-	Revision    int64        `json:"revision"`
-	Instruments []Instrument `json:"instruments"`
-	Truncated   bool         `json:"truncated"`
+	Revision    int64         `json:"revision"`
+	Total       int64         `json:"total_matching"` // instruments matching the filter, before paging
+	Instruments []Instrument  `json:"instruments"`
+	NextCursor  string        `json:"next_cursor,omitempty"`
+	Groups      []SearchGroup `json:"groups,omitempty"`
 }
 
-// SearchInstruments finds instruments observed in the base.
+type searchCursor struct {
+	Rev    int64  `json:"r"`
+	CodNeg string `json:"c"`
+	TpMerc string `json:"m"`
+	CodBDI string `json:"b"`
+	PrazoT string `json:"p"`
+}
+
+// SearchInstruments finds instruments observed in the base, paginated in
+// (codneg, tpmerc, codbdi, prazot) order, or aggregated when GroupBy is set.
 func (s *Service) SearchInstruments(ctx context.Context, p SearchParams) (*SearchResult, error) {
 	limit := clamp(p.Limit, DefaultSearch, MaxSearch)
 	where, args := InstrumentFilter{TpMerc: p.TpMerc, CodBDI: p.CodBDI}.where()
@@ -149,13 +174,34 @@ func (s *Service) SearchInstruments(ctx context.Context, p SearchParams) (*Searc
 	if err != nil {
 		return nil, err
 	}
+	res := &SearchResult{Revision: rev, Instruments: []Instrument{}}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM instruments i WHERE `+where, args...).Scan(&res.Total); err != nil {
+		return nil, err
+	}
+
+	if p.GroupBy != "" {
+		res.Groups, err = s.searchGroups(ctx, p.GroupBy, where, args)
+		return res, err
+	}
+
+	if p.Cursor != "" {
+		var c searchCursor
+		b, derr := base64.RawURLEncoding.DecodeString(p.Cursor)
+		if derr != nil || json.Unmarshal(b, &c) != nil || c.CodNeg == "" {
+			return nil, ErrBadCursor
+		}
+		if c.Rev != rev {
+			return nil, ErrRevisionChanged
+		}
+		where += " AND (i.codneg, i.tpmerc, i.codbdi, i.prazot) > (?, ?, ?, ?)"
+		args = append(args, c.CodNeg, c.TpMerc, c.CodBDI, c.PrazoT)
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+instrumentCols+` FROM instruments i WHERE `+where+
 		` ORDER BY i.codneg, i.tpmerc, i.codbdi, i.prazot LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	res := &SearchResult{Revision: rev, Instruments: []Instrument{}}
 	for rows.Next() {
 		in, err := scanInstrument(rows)
 		if err != nil {
@@ -168,9 +214,56 @@ func (s *Service) SearchInstruments(ctx context.Context, p SearchParams) (*Searc
 	}
 	if len(res.Instruments) > limit {
 		res.Instruments = res.Instruments[:limit]
-		res.Truncated = true
+		last := res.Instruments[limit-1]
+		b, _ := json.Marshal(searchCursor{Rev: rev, CodNeg: last.CodNeg, TpMerc: last.TpMerc, CodBDI: last.CodBDI, PrazoT: last.PrazoT})
+		res.NextCursor = base64.RawURLEncoding.EncodeToString(b)
 	}
 	return res, nil
+}
+
+func (s *Service) searchGroups(ctx context.Context, groupBy, where string, args []any) ([]SearchGroup, error) {
+	var cols []string
+	for _, g := range strings.Split(groupBy, ",") {
+		switch strings.TrimSpace(g) {
+		case "codbdi":
+			cols = append(cols, "i.codbdi")
+		case "especi":
+			cols = append(cols, "i.especi")
+		default:
+			return nil, fmt.Errorf("query: group_by accepts codbdi, especi or codbdi,especi; got %q", g)
+		}
+	}
+	sel := strings.Join(cols, ", ")
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+sel+`, COUNT(*), COALESCE(MIN(i.first_date), ''), COALESCE(MAX(i.last_date), '')
+		FROM instruments i WHERE `+where+` GROUP BY `+sel+` ORDER BY `+sel, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchGroup{}
+	for rows.Next() {
+		var g SearchGroup
+		var first, last string
+		dst := []any{}
+		for _, c := range cols {
+			if c == "i.codbdi" {
+				dst = append(dst, &g.CodBDI)
+			} else {
+				dst = append(dst, &g.Especi)
+			}
+		}
+		dst = append(dst, &g.Instruments, &first, &last)
+		if err := rows.Scan(dst...); err != nil {
+			return nil, err
+		}
+		if first != "" {
+			g.FirstDate, _ = civil.Parse(first)
+			g.LastDate, _ = civil.Parse(last)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) instruments(ctx context.Context, f InstrumentFilter) ([]Instrument, error) {

@@ -195,14 +195,25 @@ assistente responde ao roteiro sem alucinar valores nem tratar preço como retor
 Ordem sugerida por valor para a plataforma futura. Cada fase vira um PRD
 próprio antes de começar.
 
-### Fase 5 — Atualização
+### Fase 5 — Atualização — **concluída em 08/11/2026**
 
-- Comando `didi update` que aceita um diretório com novos diários e importa só
-  os ainda não carregados.
-- `search_instruments` paginado e com modo agregado (contagem por BDI /
-  especificação), achado no roteiro da F4.
-- Avaliar fonte autorizada para aquisição automática; enquanto não houver, fica manual.
-- Alerta de defasagem: "última observação há N pregões".
+- ✅ `didi update [DIR]`: importa só o que ainda não está na base (por SHA-256);
+  pasta padrão `~/.didi/incoming`.
+- ✅ `didi update --download`: baixa os diários dos dias úteis desde a última
+  observação, mais um lookback de 10 dias para dias sem observação (arquivo
+  publicado com atraso). Feriado/não publicado = "não disponível", não erro.
+  Recusa intervalos > 30 dias úteis e sugere mensal/anual. Rede isolada em
+  `internal/b3source` (único pacote com `net/http`); opt-in, sequencial,
+  pausado, com `User-Agent`. Validado contra a B3: 3 diários em 1,7 s, 2ª
+  rodada idempotente.
+- ✅ `didi status`: revisão, cobertura, defasagem em dias úteis, cargas
+  falhas, conflitos abertos.
+- ✅ `search_instruments` paginado por cursor (preso à revisão) com
+  `total_matching`, e `group_by` (codbdi / especi / ambos) — na CLI e no MCP.
+- Decisão sobre a fonte: a URL pública `InstDados/SerHist/COTAHIST_<tipo>.ZIP`
+  funciona com GET simples; é a mesma que o usuário já usava manualmente. A
+  restrição da B3 à coleta automatizada continua documentada (PRD §10) e o
+  download é opcional. 43 testes.
 
 ### Fase 6 — Eventos corporativos e séries ajustadas
 

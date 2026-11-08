@@ -40,6 +40,8 @@ Usage: didi [--data DIR] [--json] <command> [args]
 
 Commands:
   import <file>...        import COTAHIST TXT/ZIP files
+  update [dir]            import new files from an incoming dir; --download fetches missing dailies
+  status                  revision, coverage, freshness, open conflicts
   imports                 list import history
   conflicts               list conflicts (open by default)
   resolve                 settle conflicts (--accept-incoming | --keep-existing)
@@ -100,6 +102,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "import":
 		return a.cmdImport(ctx, rest)
+	case "update":
+		return a.cmdUpdate(ctx, rest)
+	case "status":
+		return a.cmdStatus(ctx, rest)
 	case "imports":
 		return a.cmdImports(ctx, rest)
 	case "conflicts":
