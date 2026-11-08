@@ -19,6 +19,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
 )
 
@@ -30,12 +31,13 @@ type Server struct {
 	qs      *query.Service
 	ev      *events.Service
 	an      *analytics.Service
+	sg      *signals.Service
 	version string
 }
 
 // New builds the handler set.
 func New(qs *query.Service, ev *events.Service, version string) *Server {
-	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), version: version}
+	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), version: version}
 }
 
 // ErrNotLoopback is returned by Listen for non-local addresses without allowRemote.
@@ -54,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", s.wrap(s.eventsList))
 	mux.HandleFunc("GET /v1/imports", s.wrap(s.imports))
 	mux.HandleFunc("GET /v1/indicators", s.wrap(s.indicators))
+	mux.HandleFunc("GET /v1/signals", s.wrap(s.signals))
 	return mux
 }
 
@@ -139,6 +142,7 @@ func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 			"GET /v1/events":      "codneg|isin*, from, to, types, statuses, limit, after_id",
 			"GET /v1/imports":     "status, limit, before_id",
 			"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
+			"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
 		},
 		"notes": append(append([]string{}, query.Notes...), analytics.Notes...),
 	})
@@ -257,6 +261,22 @@ func (s *Server) indicators(ctx context.Context, q queryParams) (any, int64, err
 		p.Windows = append(p.Windows, n)
 	}
 	out, err := s.an.Compute(ctx, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) signals(ctx context.Context, q queryParams) (any, int64, error) {
+	p := signals.Params{CodNeg: q.str("codneg"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi")}
+	if t := q.str("today"); t != "" {
+		d, err := civil.Parse(t)
+		if err != nil {
+			return nil, 0, fmt.Errorf("today: %w", err)
+		}
+		p.Today = d
+	}
+	out, err := s.sg.Compute(ctx, p)
 	if err != nil {
 		return nil, 0, err
 	}

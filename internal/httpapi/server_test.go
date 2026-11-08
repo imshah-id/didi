@@ -110,6 +110,10 @@ func TestRoutes(t *testing.T) {
 	if code != 200 || out["source"] != "adjusted" || out["events_used"].(float64) != 1 || len(out["rolling"].([]any)) != 5 {
 		t.Errorf("indicators: %d %v", code, out)
 	}
+	code, _, out = get(t, srv, "/v1/signals?codneg=PETR4&today=2024-01-10")
+	if code != 200 || len(out["signals"].([]any)) == 0 || len(out["unavailable"].([]any)) == 0 {
+		t.Errorf("signals: %d %v", code, out)
+	}
 
 	// Errors.
 	code, _, out = get(t, srv, "/v1/history")

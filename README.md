@@ -97,6 +97,8 @@ didi indicators PETR4 --from 2023-01-01            # retorno total, CAGR, volati
 didi indicators PETR4 --source raw                 # sobre a série bruta (default: ajustada, modo all)
 didi indicators PETR4 --rolling --windows 21,50    # linhas diárias com SMA/EMA, vol móvel, drawdown
 didi serve                                         # API JSON somente leitura em http://127.0.0.1:8777/v1
+didi signals PETR4                                 # condições factuais datadas: distância das médias e das máx/mín de 52 s,
+                                                   # drawdown do topo, yield 12 m, próximos pagamentos — sem juízo (ADR-0001)
 ```
 
 Três portas sobre o mesmo núcleo, com os mesmos contratos:
@@ -141,10 +143,11 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe oito tools somente-leitura:
+O servidor fala stdio e expõe nove tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
 `get_coverage` (com bloco de eventos), `list_imports`,
-`get_corporate_events`, `get_adjusted_history` e `get_indicators`.
+`get_corporate_events`, `get_adjusted_history`, `get_indicators` e
+`get_signals`.
 
 **Claude Code**
 

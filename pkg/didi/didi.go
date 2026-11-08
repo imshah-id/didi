@@ -20,6 +20,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/store"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/types/dec"
@@ -56,6 +57,10 @@ type (
 	IndicatorsResult = analytics.Result
 	Summary          = indicators.Summary
 	RollingRow       = indicators.Row
+
+	SignalsParams = signals.Params
+	SignalsResult = signals.Result
+	Signal        = signals.Signal
 )
 
 // Sentinel errors.
@@ -76,6 +81,7 @@ type Client struct {
 	qs *query.Service
 	ev *events.Service
 	an *analytics.Service
+	sg *signals.Service
 }
 
 // Open opens the data directory (default: $DIDI_HOME or ~/.didi). The
@@ -96,7 +102,7 @@ func Open(dir string) (*Client, error) {
 		return nil, err
 	}
 	qs, ev := query.New(db), events.New(db)
-	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev)}, nil
+	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev)}, nil
 }
 
 // Close releases the database.
@@ -154,4 +160,10 @@ func (c *Client) Adjusted(ctx context.Context, p AdjustParams) (*AdjustedPage, e
 // Indicators computes returns, volatility, drawdown and moving averages.
 func (c *Client) Indicators(ctx context.Context, p IndicatorParams) (*IndicatorsResult, error) {
 	return c.an.Compute(ctx, p)
+}
+
+// Signals returns dated factual conditions of an instrument (ADR-0001: facts,
+// never recommendations).
+func (c *Client) Signals(ctx context.Context, p SignalsParams) (*SignalsResult, error) {
+	return c.sg.Compute(ctx, p)
 }

@@ -1,6 +1,6 @@
 # ADR-0001 — Recomendações de investimento
 
-**Status:** aceita (08/11/2026) — decorrências (a) e (c) aplicadas no mesmo dia; (b) `didi signals` pendente de PRD  
+**Status:** aceita (08/11/2026) — decorrências (a), (b) e (c) aplicadas no mesmo dia; (b) = [PRD-F8-SINAIS.md](../PRD-F8-SINAIS.md), `didi signals` / `get_signals`  
 **Decisores:** Paulo Bortolotti  
 **Contexto técnico:** Didi v0.4.0 — base de cotações, eventos corporativos,
 série ajustada e indicadores, acessível por CLI, MCP, HTTP e `pkg/didi`.

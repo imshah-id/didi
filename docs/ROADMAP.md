@@ -289,6 +289,27 @@ próprio antes de começar.
 > - DuckDB/Parquet: não necessário (consultas em ~10 ms); permanece como
 >   opção futura. gRPC e autenticação fora do escopo (PRD-F7 §5).
 
+### Fase 8 — Sinais descritivos (decorrência da ADR-0001)
+
+- PRD: [PRD-F8-SINAIS.md](PRD-F8-SINAIS.md) · decisão: [ADR-0001](adr/0001-recomendacoes.md).
+
+> **Estado (08/11/2026): implementada.** `internal/signals` sobre
+> `analytics` + `events`: 20 sinais datados (last_close, days_since,
+> return_21/63/126/252d/ytd, distance_from_sma_21/50/200,
+> realized_volatility_21/63d, drawdown_from_peak, distance_from_52w_high/low,
+> at_52w_high/low, trailing_distributions_12m, trailing_yield_12m,
+> last_distribution, upcoming_payments), cada um com valor, unidade, as_of,
+> janela e fonte; os não computáveis vão para `unavailable` com motivo;
+> vocabulário de ação/juízo proibido e testado (`CheckName`). Portas:
+> `didi signals`, `get_signals`, `GET /v1/signals`, `Client.Signals`.
+> 72 testes. Binário 0.5.0.
+>
+> Base real, PETR4 em 06/11/2026: 24 % abaixo da máxima de 52 s, 53 %
+> acima da mínima, yield 12 m de 6,5 % (8 proventos, R$ 2,96), 3 pagamentos
+> futuros. Roteiro MCP ("está perto da máxima? e o yield?"): o assistente
+> usou `get_signals`, respondeu com os fatos e as datas, sem adjetivar, e
+> fechou com "fatos da base, não recomendação".
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,

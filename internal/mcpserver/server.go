@@ -21,6 +21,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/types/dec"
 )
@@ -211,6 +212,24 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		return nil, out, err
 	})
 
+	sg := signals.New(svc, ev)
+	addTool(s, &mcp.Tool{
+		Name:        "get_signals",
+		Title:       "Get dated factual signals",
+		Annotations: readOnly,
+		Description: "Factual, dated conditions of one ticker, each with value, unit, as_of date, window and source: last_close, days_since_last_observation, return_21d/63d/126d/252d/ytd, distance_from_sma_21/50/200, realized_volatility_21d/63d, drawdown_from_peak (with peak date), distance_from_52w_high/low and at_52w_high/low, trailing_distributions_12m, trailing_yield_12m, last_distribution, upcoming_payments. " +
+			"Signals that cannot be computed are listed in 'unavailable' with the reason. Names describe conditions, never actions; do not combine them into a verdict, a score or a 'buy/sell signal' — report them as facts with their dates. " +
+			"Returns/averages/volatility/drawdown come from the event-adjusted series; prices, 52-week extremes and yield from raw prices. A ticker with more than one series (BDI) needs 'codbdi'. " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in signalsIn) (*mcp.CallToolResult, *signals.Result, error) {
+		p := signals.Params{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI}
+		var err error
+		if p.Today, err = optDate(in.Today, "today"); err != nil {
+			return nil, nil, err
+		}
+		out, err := sg.Compute(ctx, p)
+		return nil, out, err
+	})
+
 	return s
 }
 
@@ -293,6 +312,13 @@ type indicatorsIn struct {
 	Rolling   bool   `json:"rolling,omitempty" jsonschema:"Include per-day rows with SMA/EMA, rolling volatility and drawdown (can be large)."`
 	Windows   []int  `json:"windows,omitempty" jsonschema:"Moving-average windows in observations (default 21, 50, 200)."`
 	VolWindow int    `json:"vol_window,omitempty" jsonschema:"Rolling volatility window in observations (default 21)."`
+}
+
+type signalsIn struct {
+	CodNeg string `json:"codneg" jsonschema:"Ticker, e.g. PETR4."`
+	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI filter; required when the ticker has more than one series."`
+	Today  string `json:"today,omitempty" jsonschema:"Reference date for 'days since' and 'upcoming' (YYYY-MM-DD; default today)."`
 }
 
 // coverageOut extends quote coverage with the events block (RF-17).
