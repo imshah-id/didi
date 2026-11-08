@@ -310,6 +310,29 @@ próprio antes de começar.
 > usou `get_signals`, respondeu com os fatos e as datas, sem adjetivar, e
 > fechou com "fatos da base, não recomendação".
 
+### Fase 9 — Benchmark (UC-12)
+
+- PRD: [PRD-F9-BENCHMARK.md](PRD-F9-BENCHMARK.md).
+
+> **Estado (08/11/2026): implementada.** Store v3 (`reference_series`),
+> `bcbsource` (API SGS do Banco Central: CDI 12, Selic 11, IPCA 433),
+> `benchmarks` (importação idempotente por SHA-256 com originais preservados,
+> índice acumulado de taxas, comparação alinhada por datas comuns: retornos,
+> CAGR, vol, drawdown de cada perna, excesso, relativo, beta e correlação —
+> omitidos contra índice de taxa). Índices de mercado por **ETF da própria
+> base** (BOVA11 ≈ Ibovespa, SMAL11, IVVB11), declarados como proxies; o site
+> da B3 não é consultado. Portas: `didi rates update|coverage`,
+> `didi compare`, `update --rates`, `compare_with_benchmark`, `GET
+> /v1/compare` e `/v1/rates`, `Client.Compare`/`RatesCoverage`; bloco
+> `reference_series` em `get_coverage`. 75 testes. Binário 0.6.0.
+>
+> Base real: CDI 2021-01-04 → 2026-11-05 (1.467 pontos). PETR4 desde
+> 02/01/2023: **+296,8 % vs BOVA11 +61,7 %** (excesso +235 pp, beta 0,67,
+> correlação 0,43) e **vs CDI +60,2 %**. Roteiro MCP ("bateu o Ibovespa e o
+> CDI?"): duas chamadas de `compare_with_benchmark`, tabela com as três
+> séries, ressalvas de proxy e de CDI bruto, sem recomendação.
+> Próximo natural: retorno real com IPCA (a tubulação já aceita a série 433).
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,

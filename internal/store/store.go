@@ -25,8 +25,11 @@ var schemaSQL string
 //go:embed schema_v2.sql
 var schemaV2SQL string
 
+//go:embed schema_v3.sql
+var schemaV3SQL string
+
 // SchemaVersion is the version this build needs.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // DB wraps the SQLite connection with Didi's data directory layout.
 type DB struct {
@@ -87,7 +90,7 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("store: apply schema: %w", err)
 	}
-	steps := map[int]string{1: schemaV2SQL} // from version -> SQL that produces version+1
+	steps := map[int]string{1: schemaV2SQL, 2: schemaV3SQL} // from version -> SQL that produces version+1
 	for {
 		var v string
 		if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {

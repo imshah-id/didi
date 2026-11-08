@@ -52,6 +52,8 @@ Commands:
   events <subcommand>     corporate events: update, list, detect, confirm, add... (didi events -h)
   indicators <ticker>     return, CAGR, volatility, drawdown, moving averages (adjusted by default)
   signals <ticker>        dated factual conditions: distance from averages/52w extremes, drawdown, yield (no advice)
+  compare <ticker>        asset vs benchmark (--benchmark BOVA11|CDI|ticker): returns, excess, beta, correlation
+  rates update|coverage   Banco Central reference series (CDI, SELIC, IPCA) for benchmarks
   serve                   read-only JSON API on http://127.0.0.1:8777/v1
   latest <ticker>...      last observation per ticker
   coverage [ticker]       what the base holds
@@ -135,6 +137,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return a.cmdIndicators(ctx, rest)
 	case "signals":
 		return a.cmdSignals(ctx, rest)
+	case "compare":
+		return a.cmdCompare(ctx, rest)
+	case "rates":
+		return a.cmdRates(ctx, rest)
 	case "serve":
 		return a.cmdServe(ctx, rest)
 	case "latest":
@@ -217,7 +223,7 @@ func (a *app) cmdMCP(ctx context.Context, args []string) int {
 	} else {
 		fmt.Fprintln(a.stderr, "?)")
 	}
-	if err := mcpserver.Run(ctx, query.New(a.db), events.New(a.db), Version); err != nil && !errors.Is(err, context.Canceled) {
+	if err := mcpserver.Run(ctx, query.New(a.db), events.New(a.db), a.benchmarks(), Version); err != nil && !errors.Is(err, context.Canceled) {
 		return a.fail(err)
 	}
 	return 0

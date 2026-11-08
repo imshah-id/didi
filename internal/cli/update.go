@@ -20,11 +20,23 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	from := fs.String("from", "", "start of the download window (exclusive, YYYY-MM-DD); default: last observation")
 	maxDays := fs.Int("max-days", 30, "refuse to download more weekdays than this in one run")
 	withEvents := fs.Bool("events", false, "also update corporate events from the CVM (indexes of the current and previous year, new PDFs)")
+	withRates := fs.Bool("rates", false, "also update the CDI series from the Banco Central (for benchmarks)")
 	pos, ok := a.parse(fs, args)
 	if !ok {
 		return 2
 	}
 	defer func() {
+		if *withRates {
+			res, err := a.runRatesUpdate(ctx, []string{"CDI"})
+			if a.json && res != nil {
+				a.emit(res)
+			} else if res != nil {
+				a.printRates(res)
+			}
+			if err != nil {
+				a.fail(err)
+			}
+		}
 		if *withEvents {
 			y := time.Now().Year()
 			rep, err := a.runEventsUpdate(ctx, events.New(a.db), []int{y - 1, y}, *download, 0, false)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/cotahist"
 	"github.com/phbpx/didi/internal/cotahist/cotahisttest"
 	"github.com/phbpx/didi/internal/events"
@@ -44,8 +45,8 @@ func setup(t *testing.T) (*httptest.Server, *events.Service) {
 	if _, err := ingest.New(db).ImportFile(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	ev := events.New(db)
-	srv := httptest.NewServer(httpapi.New(query.New(db), ev, "test").Handler())
+	qsvc, ev := query.New(db), events.New(db)
+	srv := httptest.NewServer(httpapi.New(qsvc, ev, benchmarks.New(db, qsvc, ev), "test").Handler())
 	t.Cleanup(srv.Close)
 	return srv, ev
 }
@@ -139,7 +140,7 @@ func TestRoutes(t *testing.T) {
 }
 
 func TestLoopbackGuard(t *testing.T) {
-	s := httpapi.New(nil, nil, "test")
+	s := httpapi.New(nil, nil, nil, "test")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := s.ListenAndServe(ctx, "0.0.0.0:0", false); err != httpapi.ErrNotLoopback {

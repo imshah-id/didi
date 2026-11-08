@@ -100,7 +100,7 @@ func (a *app) cmdServe(ctx context.Context, args []string) int {
 	if _, ok := a.parse(fs, args); !ok {
 		return 2
 	}
-	srv := httpapi.New(query.New(a.db), events.New(a.db), Version)
+	srv := httpapi.New(query.New(a.db), events.New(a.db), a.benchmarks(), Version)
 	fmt.Fprintf(a.stderr, "didi serve: read-only JSON API on http://%s/v1 (data %s)\n", *addr, a.db.Dir)
 	if err := srv.ListenAndServe(ctx, *addr, *allowRemote); err != nil && !errors.Is(err, context.Canceled) {
 		return a.fail(err)

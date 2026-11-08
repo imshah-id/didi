@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/phbpx/didi/internal/analytics"
+	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
@@ -32,12 +33,13 @@ type Server struct {
 	ev      *events.Service
 	an      *analytics.Service
 	sg      *signals.Service
+	bm      *benchmarks.Service
 	version string
 }
 
 // New builds the handler set.
-func New(qs *query.Service, ev *events.Service, version string) *Server {
-	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), version: version}
+func New(qs *query.Service, ev *events.Service, bm *benchmarks.Service, version string) *Server {
+	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: bm, version: version}
 }
 
 // ErrNotLoopback is returned by Listen for non-local addresses without allowRemote.
@@ -57,6 +59,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/imports", s.wrap(s.imports))
 	mux.HandleFunc("GET /v1/indicators", s.wrap(s.indicators))
 	mux.HandleFunc("GET /v1/signals", s.wrap(s.signals))
+	mux.HandleFunc("GET /v1/compare", s.wrap(s.compare))
+	mux.HandleFunc("GET /v1/rates", s.wrap(s.rates))
 	return mux
 }
 
@@ -143,6 +147,8 @@ func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 			"GET /v1/imports":     "status, limit, before_id",
 			"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
 			"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
+			"GET /v1/compare":     "codneg*, tpmerc, codbdi, benchmark=BOVA11|CDI|SELIC|ticker, from, to, source — asset vs benchmark on common dates",
+			"GET /v1/rates":       "coverage of the Banco Central reference series (CDI, SELIC, IPCA)",
 		},
 		"notes": append(append([]string{}, query.Notes...), analytics.Notes...),
 	})
@@ -206,7 +212,8 @@ func (s *Server) latest(ctx context.Context, q queryParams) (any, int64, error) 
 
 type coverageOut struct {
 	query.CoverageResult
-	Events *events.Coverage `json:"events,omitempty"`
+	Events *events.Coverage            `json:"events,omitempty"`
+	Rates  []benchmarks.SeriesCoverage `json:"reference_series,omitempty"`
 }
 
 func (s *Server) coverage(ctx context.Context, q queryParams) (any, int64, error) {
@@ -218,7 +225,11 @@ func (s *Server) coverage(ctx context.Context, q queryParams) (any, int64, error
 	if err != nil {
 		return nil, 0, err
 	}
-	return coverageOut{CoverageResult: *out, Events: evc}, out.Revision, nil
+	rates, err := s.bm.Coverage(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return coverageOut{CoverageResult: *out, Events: evc, Rates: rates}, out.Revision, nil
 }
 
 func (s *Server) eventsList(ctx context.Context, q queryParams) (any, int64, error) {
@@ -281,6 +292,31 @@ func (s *Server) signals(ctx context.Context, q queryParams) (any, int64, error)
 		return nil, 0, err
 	}
 	return out, out.Revision, nil
+}
+
+func (s *Server) compare(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.bm.Compare(ctx, benchmarks.CompareParams{CodNeg: q.str("codneg"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"),
+		Benchmark: q.str("benchmark"), From: from, To: to, Source: q.str("source")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) rates(ctx context.Context, _ queryParams) (any, int64, error) {
+	cov, err := s.bm.Coverage(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	rev, err := s.qs.Revision(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return map[string]any{"revision": rev, "reference_series": cov}, rev, nil
 }
 
 // --- query parsing --------------------------------------------------------------

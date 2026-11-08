@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/cotahist"
 	"github.com/phbpx/didi/internal/cotahist/cotahisttest"
 	"github.com/phbpx/didi/internal/events"
@@ -31,7 +32,8 @@ func connect(t *testing.T) (*mcp.ClientSession, *ingest.Importer, string) {
 
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
-	server := mcpserver.New(query.New(db), events.New(db), "test")
+	qs, ev := query.New(db), events.New(db)
+	server := mcpserver.New(qs, ev, benchmarks.New(db, qs, ev), "test")
 	if _, err := server.Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false,
-		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false}
+		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false}
 	for _, tl := range tools.Tools {
 		if _, ok := want[tl.Name]; !ok {
 			t.Errorf("unexpected tool %s", tl.Name)

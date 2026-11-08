@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 
 	"github.com/phbpx/didi/internal/analytics"
+	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
@@ -61,6 +62,10 @@ type (
 	SignalsParams = signals.Params
 	SignalsResult = signals.Result
 	Signal        = signals.Signal
+
+	CompareParams  = benchmarks.CompareParams
+	Comparison     = benchmarks.Comparison
+	SeriesCoverage = benchmarks.SeriesCoverage
 )
 
 // Sentinel errors.
@@ -82,6 +87,7 @@ type Client struct {
 	ev *events.Service
 	an *analytics.Service
 	sg *signals.Service
+	bm *benchmarks.Service
 }
 
 // Open opens the data directory (default: $DIDI_HOME or ~/.didi). The
@@ -102,7 +108,7 @@ func Open(dir string) (*Client, error) {
 		return nil, err
 	}
 	qs, ev := query.New(db), events.New(db)
-	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev)}, nil
+	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: benchmarks.New(db, qs, ev)}, nil
 }
 
 // Close releases the database.
@@ -166,4 +172,15 @@ func (c *Client) Indicators(ctx context.Context, p IndicatorParams) (*Indicators
 // never recommendations).
 func (c *Client) Signals(ctx context.Context, p SignalsParams) (*SignalsResult, error) {
 	return c.sg.Compute(ctx, p)
+}
+
+// Compare measures an instrument against a benchmark (CDI, SELIC or an ETF
+// proxy such as BOVA11) on their common dates.
+func (c *Client) Compare(ctx context.Context, p CompareParams) (*Comparison, error) {
+	return c.bm.Compare(ctx, p)
+}
+
+// RatesCoverage lists the reference series (CDI, SELIC, IPCA) in the base.
+func (c *Client) RatesCoverage(ctx context.Context) ([]SeriesCoverage, error) {
+	return c.bm.Coverage(ctx)
 }

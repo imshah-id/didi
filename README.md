@@ -99,14 +99,21 @@ didi indicators PETR4 --rolling --windows 21,50    # linhas diárias com SMA/EMA
 didi serve                                         # API JSON somente leitura em http://127.0.0.1:8777/v1
 didi signals PETR4                                 # condições factuais datadas: distância das médias e das máx/mín de 52 s,
                                                    # drawdown do topo, yield 12 m, próximos pagamentos — sem juízo (ADR-0001)
+didi rates update                                  # CDI (e SELIC/IPCA com --series) do Banco Central, para benchmarks
+didi compare PETR4 --benchmark BOVA11|CDI          # ativo vs benchmark nas datas comuns: retornos, excesso, beta, correlação
 ```
+
+Benchmarks: **CDI/SELIC** como índice acumulado das taxas diárias do Banco
+Central (SGS, dados abertos); **índices de mercado por ETF da própria base**
+(BOVA11 ≈ Ibovespa, SMAL11, IVVB11) — proxies, declarados como tais. O site
+da B3 não é consultado. PRD em [docs/PRD-F9-BENCHMARK.md](docs/PRD-F9-BENCHMARK.md).
 
 Três portas sobre o mesmo núcleo, com os mesmos contratos:
 
 | Porta | Para quem | Como |
 | --- | --- | --- |
 | MCP (`didi mcp`) | assistentes | 8 tools, inclusive `get_indicators` |
-| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
+| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
 | Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})` |
 
 Indicadores são **estatísticas derivadas** (float64, nunca persistidas) sobre a
@@ -143,11 +150,11 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe nove tools somente-leitura:
+O servidor fala stdio e expõe dez tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
-`get_coverage` (com bloco de eventos), `list_imports`,
-`get_corporate_events`, `get_adjusted_history`, `get_indicators` e
-`get_signals`.
+`get_coverage` (com blocos de eventos e séries de referência), `list_imports`,
+`get_corporate_events`, `get_adjusted_history`, `get_indicators`,
+`get_signals` e `compare_with_benchmark`.
 
 **Claude Code**
 

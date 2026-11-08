@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/phbpx/didi/internal/analytics"
+	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
@@ -44,7 +45,7 @@ var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
 var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
 
 // New builds an MCP server bound to svc. Run it with server.Run(ctx, transport).
-func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
+func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "didi",
 		Title:   "Didi — B3 historical quotes",
@@ -128,7 +129,11 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, &coverageOut{CoverageResult: *out, Events: evc}, nil
+		rates, err := bm.Coverage(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &coverageOut{CoverageResult: *out, Events: evc, Rates: rates}, nil
 	})
 
 	addTool(s, &mcp.Tool{
@@ -230,12 +235,33 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		return nil, out, err
 	})
 
+	addTool(s, &mcp.Tool{
+		Name:        "compare_with_benchmark",
+		Title:       "Compare with a benchmark",
+		Annotations: readOnly,
+		Description: "Asset versus benchmark on their common dates: total return, CAGR, volatility and max drawdown of each leg, excess return (difference), relative return (compounded), excess CAGR, beta and correlation of daily returns. " +
+			"Benchmarks: 'CDI' or 'SELIC' (index accumulated from Banco Central daily rates, gross), or a ticker of the base used as an index proxy — BOVA11 (default) stands for the Ibovespa, SMAL11 for Small Caps, IVVB11 for the S&P 500 in BRL; ETF proxies differ from the official index by fees and tracking, and the response says so in 'benchmark.describes'. " +
+			"The asset leg uses the event-adjusted series unless source='raw'. ALWAYS report 'observations', the effective 'from'/'to' and the proxy caveat. " +
+			"If the CDI leg is missing, the user has to run `didi update --rates`. " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in compareIn) (*mcp.CallToolResult, *benchmarks.Comparison, error) {
+		p := benchmarks.CompareParams{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Benchmark: in.Benchmark, Source: in.Source}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := bm.Compare(ctx, p)
+		return nil, out, err
+	})
+
 	return s
 }
 
 // Run serves over stdio until ctx is cancelled or the client disconnects.
-func Run(ctx context.Context, svc *query.Service, ev *events.Service, version string) error {
-	return New(svc, ev, version).Run(ctx, &mcp.StdioTransport{})
+func Run(ctx context.Context, svc *query.Service, ev *events.Service, bm *benchmarks.Service, version string) error {
+	return New(svc, ev, bm, version).Run(ctx, &mcp.StdioTransport{})
 }
 
 // --- tool inputs -----------------------------------------------------------
@@ -321,10 +347,21 @@ type signalsIn struct {
 	Today  string `json:"today,omitempty" jsonschema:"Reference date for 'days since' and 'upcoming' (YYYY-MM-DD; default today)."`
 }
 
-// coverageOut extends quote coverage with the events block (RF-17).
+type compareIn struct {
+	CodNeg    string `json:"codneg" jsonschema:"Asset ticker, e.g. PETR4."`
+	TpMerc    string `json:"tpmerc,omitempty" jsonschema:"Market type filter for the asset."`
+	CodBDI    string `json:"codbdi,omitempty" jsonschema:"BDI filter for the asset; required when the ticker has more than one series."`
+	Benchmark string `json:"benchmark,omitempty" jsonschema:"CDI, SELIC, or a ticker in the base used as index proxy: BOVA11 (default, ≈ Ibovespa), SMAL11, IVVB11."`
+	From      string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
+	To        string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD."`
+	Source    string `json:"source,omitempty" jsonschema:"Asset leg: 'adjusted' (default) or 'raw'."`
+}
+
+// coverageOut extends quote coverage with the events and rates blocks.
 type coverageOut struct {
 	query.CoverageResult
-	Events *events.Coverage `json:"events,omitempty"`
+	Events *events.Coverage            `json:"events,omitempty"`
+	Rates  []benchmarks.SeriesCoverage `json:"reference_series,omitempty"`
 }
 
 // --- plumbing --------------------------------------------------------------
