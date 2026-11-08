@@ -17,6 +17,7 @@ import (
 
 	"github.com/phbpx/didi/internal/analytics"
 	"github.com/phbpx/didi/internal/benchmarks"
+	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
@@ -129,8 +130,35 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 			json.NewEncoder(w).Encode(apiError{Error: err.Error(), Code: code})
 			return
 		}
+		if strings.EqualFold(r.URL.Query().Get("format"), "csv") {
+			if t, ok := csvTable(out); ok {
+				w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+				csvout.Write(w, t, csvout.Options{Locale: r.URL.Query().Get("locale")})
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest and signals", Code: "bad_request"})
+			return
+		}
 		json.NewEncoder(w).Encode(out)
 	}
+}
+
+// csvTable maps a handler result to a CSV table when the result is a series.
+func csvTable(out any) (csvout.Table, bool) {
+	switch v := out.(type) {
+	case *query.HistoryPage:
+		return csvout.History(v.Items), true
+	case *events.AdjustedPage:
+		return csvout.Adjusted(v.Items), true
+	case *events.ListResult:
+		return csvout.Events(v.Events), true
+	case *query.LatestResult:
+		return csvout.Latest(v.Quotes), true
+	case *signals.Result:
+		return csvout.Signals(v.Signals), true
+	}
+	return csvout.Table{}, false
 }
 
 func (s *Server) index(w http.ResponseWriter, _ *http.Request) {

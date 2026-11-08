@@ -3,10 +3,12 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/phbpx/didi/internal/benchmarks"
@@ -114,6 +116,26 @@ func TestRoutes(t *testing.T) {
 	code, _, out = get(t, srv, "/v1/signals?codneg=PETR4&today=2024-01-10")
 	if code != 200 || len(out["signals"].([]any)) == 0 || len(out["unavailable"].([]any)) == 0 {
 		t.Errorf("signals: %d %v", code, out)
+	}
+
+	// CSV dialects on series routes.
+	resp, err := http.Get(srv.URL + "/v1/adjusted?codneg=PETR4&format=csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.Header.Get("Content-Type") != "text/csv; charset=utf-8" || !strings.HasPrefix(string(body), "date,codneg,codbdi,") || strings.Count(string(body), "\n") != 6 {
+		t.Errorf("csv: %s %q", resp.Header.Get("Content-Type"), body)
+	}
+	resp, _ = http.Get(srv.URL + "/v1/history?codneg=PETR4&format=csv&locale=br&limit=1")
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), ";100,00;") || !strings.Contains(string(body), "\r\n") {
+		t.Errorf("csv br: %q", body)
+	}
+	if code, _, out = get(t, srv, "/v1/indicators?codneg=PETR4&format=csv"); code != 400 {
+		t.Errorf("csv on a non-series route: %d %v", code, out)
 	}
 
 	// Errors.

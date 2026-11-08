@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/cvmsource"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/query"
@@ -242,6 +243,9 @@ func (a *app) eventsList(ctx context.Context, ev *events.Service, args []string)
 	if a.json {
 		a.emit(res)
 		return 0
+	}
+	if a.csv {
+		return a.csvOut(csvout.Events(res.Events))
 	}
 	if len(res.Events) == 0 {
 		fmt.Fprintf(a.stdout, "no events (isins: %v, revision %d)\n", res.ISINs, res.Revision)
@@ -574,6 +578,13 @@ func (a *app) cmdAdjusted(ctx context.Context, args []string) int {
 			a.emit(merged)
 		}
 		return 0
+	}
+	if a.csv {
+		var items []events.AdjustedRow
+		for _, pg := range pages {
+			items = append(items, pg.Items...)
+		}
+		return a.csvOut(csvout.Adjusted(items))
 	}
 	first := pages[0]
 	if len(first.Instruments) == 0 {

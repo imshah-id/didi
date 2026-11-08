@@ -7,6 +7,7 @@ import (
 	"sort"
 	"text/tabwriter"
 
+	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/types/civil"
 )
@@ -120,6 +121,13 @@ func (a *app) cmdQuery(ctx context.Context, args []string) int {
 		}
 		return 0
 	}
+	if a.csv {
+		var items []query.Observation
+		for _, pg := range pages {
+			items = append(items, pg.Items...)
+		}
+		return a.csvOut(csvout.History(items))
+	}
 	first := pages[0]
 	if len(first.Instruments) == 0 {
 		fmt.Fprintf(a.stdout, "no instrument %q in the base (revision %d)\n", p.CodNeg, first.Revision)
@@ -167,6 +175,9 @@ func (a *app) cmdLatest(ctx context.Context, args []string) int {
 	if a.json {
 		a.emit(res)
 		return 0
+	}
+	if a.csv {
+		return a.csvOut(csvout.Latest(res.Quotes))
 	}
 	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "TICKER\tBDI\tLAST DATE\tCLOSE\tCUR\tFACTOR\tVOLUME\tNAME")

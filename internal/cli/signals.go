@@ -6,6 +6,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/signals"
@@ -28,6 +29,9 @@ func (a *app) cmdSignals(ctx context.Context, args []string) int {
 	if a.json {
 		a.emit(res)
 		return 0
+	}
+	if a.csv {
+		return a.csvOut(csvout.Signals(res.Signals))
 	}
 	fmt.Fprintf(a.stdout, "%s/%s/%s  %s · as of %s (today %s) · revision %d\n", res.Instrument.CodNeg, res.Instrument.TpMerc, res.Instrument.CodBDI,
 		res.Instrument.NomRes, res.AsOf, res.Today, res.Revision)

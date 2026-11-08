@@ -176,11 +176,17 @@ um dia sair da máquina (fora do escopo até aqui); OpenAPI formal (hoje só
 **Quem:** investidor. **Quer:** a série ajustada no Excel/Sheets.
 
 ```sh
-didi --json adjusted PETR4 --from 2024-01-01 --all > petr4.json
+didi --csv --locale br adjusted PETR4 --from 2024-01-01 --all > petr4.csv
+didi --csv events list PETR4 --from 2024-01-01 > proventos.csv
+curl 'http://127.0.0.1:8777/v1/history?codneg=PETR4&format=csv&locale=br'
 ```
 
-**Garante:** JSON completo com fator por linha. **Falta ◐:** `--csv` nativo
-(hoje precisa de um `jq`/script); é pequeno e vale fazer.
+**Garante:** CSV com os mesmos campos e a mesma precisão do JSON (valores
+exatos como texto, datas ISO); dialeto `br` (`;` e vírgula decimal) abre no
+Excel/Sheets em português sem assistente de importação; disponível na CLI
+(`query`, `adjusted`, `latest`, `events list`, `indicators --rolling`,
+`signals`) e na API HTTP (`format=csv`). **Falta:** nada essencial
+(entregue em 08/11/2026).
 
 ---
 

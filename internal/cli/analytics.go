@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/phbpx/didi/internal/analytics"
+	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/httpapi"
 	"github.com/phbpx/didi/internal/indicators"
@@ -54,6 +55,12 @@ func (a *app) cmdIndicators(ctx context.Context, args []string) int {
 	if a.json {
 		a.emit(res)
 		return 0
+	}
+	if a.csv {
+		if !*rolling {
+			return a.fail(fmt.Errorf("--csv for indicators needs --rolling (the summary is a single record; use --json)"))
+		}
+		return a.csvOut(csvout.Rolling(res.Rolling, p.Windows))
 	}
 	s := res.Summary
 	fmt.Fprintf(a.stdout, "%s/%s/%s  %s · source %s", res.Instrument.CodNeg, res.Instrument.TpMerc, res.Instrument.CodBDI, res.Instrument.NomRes, res.Source)

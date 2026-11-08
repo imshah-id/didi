@@ -339,6 +339,15 @@ próprio antes de começar.
 > +18,2 % em 44 meses); BOVA11 +79,4 % → +51,7 %. Roteiro MCP: uma chamada,
 > recorte e meses declarados. 76 testes. Binário 0.7.0.
 
+### Fase 10 — Exportação CSV (UC-11)
+
+> **Estado (08/11/2026): implementada.** `internal/csvout` compartilhado
+> pela CLI (`--csv`, `--locale en|br`) e pela API HTTP (`format=csv`,
+> `locale=br`) em `query`, `adjusted`, `latest`, `events list`,
+> `indicators --rolling` e `signals`. Dialeto `br`: `;`, vírgula decimal,
+> CRLF — abre no Excel/Sheets em português sem assistente. Valores mantêm o
+> texto decimal exato do núcleo; datas ISO. Binário 0.8.0.
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,

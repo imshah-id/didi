@@ -36,7 +36,14 @@ didi conflicts [--import 7]        # mesma observação, valores diferentes
 didi resolve --import 7 --accept-incoming --reason "B3 republicou o anual"
 ```
 
-Todos os comandos aceitam `--json`.
+Todos os comandos aceitam `--json`. Os de série (`query`, `adjusted`,
+`latest`, `events list`, `indicators --rolling`, `signals`) aceitam `--csv`;
+`--locale br` troca para `;` e vírgula decimal (Excel/Sheets em português
+abrem direto). Na API HTTP, `format=csv[&locale=br]` nas mesmas rotas.
+
+```sh
+didi --csv --locale br adjusted PETR4 --from 2024-01-01 --all > petr4.csv
+```
 
 ### Garantias de carga
 
