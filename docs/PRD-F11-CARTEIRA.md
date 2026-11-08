@@ -394,7 +394,7 @@ F11.3** contra a base do dia: a B3 pode mover BDIs de novo.
    privacidade, não técnica.
 
 Ambas estão em [ADR-0002](adr/0002-carteira-custo-caixa-imposto.md)
-(proposta, 08/11/2026), decisões D1–D4.
+(**aceita** em 08/11/2026), decisões D1–D4. A F11.1 está liberada.
 
 ## 12. Glossário
 

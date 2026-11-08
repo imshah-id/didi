@@ -394,8 +394,8 @@ próprio antes de começar.
 > livro e posição (schema v4), F11.2 rentabilidade e portas, F11.3 extrato
 > B3 e vendas por mês. Antes da F11.1:
 > [ADR-0002](adr/0002-carteira-custo-caixa-imposto.md) (custo médio, caixa
-> implícito, imposto fora, visibilidade ao assistente) — proposta escrita
-> em 08/11/2026, aguarda aceite.
+> implícito, imposto fora, visibilidade ao assistente) — **aceita em
+> 08/11/2026** após quatro rodadas de revisão; F11.1 liberada.
 
 ### Não planejado
 

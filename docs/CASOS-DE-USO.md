@@ -206,7 +206,8 @@ dinheiro. É o caso que transforma o Didi de base em plataforma — e o que
 mais depende de decisões de produto (modelo de custódia, custos, IR).
 **PRD escrito em 08/11/2026** ([PRD-F11-CARTEIRA.md](PRD-F11-CARTEIRA.md)):
 movimentações como fatos, posição/caixa/rentabilidade derivadas, custo
-médio, caixa implícito, imposto fora do cálculo; aguarda revisão e ADR-0002.
+médio, caixa implícito, imposto fora do cálculo;
+[ADR-0002](adr/0002-carteira-custo-caixa-imposto.md) aceita no mesmo dia.
 
 ### UC-14 ◐ — Alertas
 

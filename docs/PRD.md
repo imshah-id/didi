@@ -295,9 +295,12 @@ Os módulos, contratos e plano de testes serão revisados antes do desenvolvimen
 - Interface gráfica, painel web ou aplicativo de investimentos.
 - Dados em tempo real ou intradiários.
 - Execução de ordens ou integração com corretoras.
-- Carteiras e backtests.
+- Carteiras e backtests (carteira definida depois na Fase 11:
+  [PRD-F11](PRD-F11-CARTEIRA.md)).
 - Recomendações de investimento — por decisão permanente, não só do MVP:
   [ADR-0001](adr/0001-recomendacoes.md).
+- Apuração de imposto (ganho por mês, isenções, DARF, compensação de
+  prejuízos) — por decisão permanente: [ADR-0002](adr/0002-carteira-custo-caixa-imposto.md).
 - Indicadores técnicos e comparações de rentabilidade.
 - Construção de séries ajustadas por eventos corporativos.
 - Reconciliação automática de mudanças de ticker e reorganizações de emissores.

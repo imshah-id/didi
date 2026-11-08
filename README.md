@@ -134,7 +134,10 @@ retorno total líquido. PRD em [docs/PRD-F7-INTEGRACAO.md](docs/PRD-F7-INTEGRACA
 O Didi **não recomenda** comprar, vender ou manter: expõe fatos e estatísticas
 derivadas; o juízo fica com a pessoa ou com a plataforma, fora deste módulo.
 As tools MCP dizem isso ao assistente. Decisão e razões em
-[docs/adr/0001-recomendacoes.md](docs/adr/0001-recomendacoes.md).
+[docs/adr/0001-recomendacoes.md](docs/adr/0001-recomendacoes.md). Pela
+mesma lógica, o Didi **não apura imposto**: a carteira (Fase 11) expõe os
+insumos (vendas por mês e classe, resultado realizado, preço médio), não o
+valor devido — [docs/adr/0002-carteira-custo-caixa-imposto.md](docs/adr/0002-carteira-custo-caixa-imposto.md).
 
 ### Particularidades da fonte já tratadas
 
