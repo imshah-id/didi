@@ -1,0 +1,210 @@
+// Package mcpserver exposes the query core over the Model Context Protocol.
+//
+// It is a thin adapter: every tool maps 1:1 to a query.Service method, and the
+// semantic caveats from query.Notes are repeated in each tool description
+// because the description is the only context an assistant has when it reads
+// the numbers.
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/types/civil"
+	"github.com/phbpx/didi/internal/types/dec"
+)
+
+// Caveats is the semantic preamble shared by the price-returning tools.
+var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
+
+// New builds an MCP server bound to svc. Run it with server.Run(ctx, transport).
+func New(svc *query.Service, version string) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{
+		Name:    "didi",
+		Title:   "Didi — B3 historical quotes",
+		Version: version,
+	}, &mcp.ServerOptions{
+		Instructions: "Didi serves a LOCAL base of B3 (Brazilian exchange) daily historical quotes imported from COTAHIST files. " +
+			"Coverage depends on what the user has imported: always check get_coverage or the 'instruments' field of a response before concluding that data does not exist. " +
+			Caveats,
+	})
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
+
+	addTool(s, &mcp.Tool{
+		Name:        "search_instruments",
+		Title:       "Search instruments",
+		Annotations: readOnly,
+		Description: "Find instruments (ticker + market + BDI code) observed in the base. 'text' matches a ticker prefix (PETR), a substring of the company short name (PETROBRAS) or an exact ISIN. " +
+			"The same ticker can appear more than once with different BDI codes (e.g. 02 = standard lot, 96 = odd lot, 12 = real-estate fund); they are different series. " +
+			"Returns first/last observed date and row count per instrument.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, *query.SearchResult, error) {
+		out, err := svc.SearchInstruments(ctx, query.SearchParams{Text: in.Text, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Limit: in.Limit})
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_price_history",
+		Title:       "Get daily price history",
+		Annotations: readOnly,
+		Description: "Daily open/high/low/average/close, best bid/ask, number of trades, quantity and financial volume for one ticker between 'from' and 'to' (inclusive, YYYY-MM-DD). " +
+			"Results are ordered by date then instrument and paginated: when 'next_cursor' is present, call again with the same arguments plus 'cursor' to continue; never assume a page is the whole series. " +
+			"A cursor is bound to the base 'revision'; if the base changed you get an error and must restart. " +
+			"An empty 'instruments' list means the ticker is unknown to the base; a non-empty list with empty 'items' means no observations in that range. " +
+			Caveats,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in historyIn) (*mcp.CallToolResult, *query.HistoryPage, error) {
+		p := query.HistoryParams{
+			InstrumentFilter: query.InstrumentFilter{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI},
+			Limit:            in.Limit, Cursor: in.Cursor,
+		}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := svc.History(ctx, p)
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_latest_quotes",
+		Title:       "Get latest quotes",
+		Annotations: readOnly,
+		Description: "The most recent observation IN THE BASE for each ticker, always with its date. This is the last imported trading day, not necessarily the last trading day on the exchange: compare 'trade_date' with today before calling it 'current'. " +
+			"Tickers not found are listed in 'not_found'. " + Caveats,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in latestIn) (*mcp.CallToolResult, *query.LatestResult, error) {
+		if len(in.CodNegs) == 0 {
+			return nil, nil, errors.New("codnegs must contain at least one ticker")
+		}
+		out, err := svc.Latest(ctx, in.CodNegs, query.InstrumentFilter{TpMerc: in.TpMerc, CodBDI: in.CodBDI})
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_coverage",
+		Title:       "Get coverage",
+		Annotations: readOnly,
+		Description: "What the base holds: number of instruments and observations, first and last date, and row counts per year (or per month with granularity='month'). " +
+			"With 'codneg', also per-instrument buckets for that ticker. " +
+			"A count of observed dates does not prove that every expected trading session is present.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in coverageIn) (*mcp.CallToolResult, *query.CoverageResult, error) {
+		out, err := svc.Coverage(ctx, query.CoverageParams{
+			InstrumentFilter: query.InstrumentFilter{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI},
+			Granularity:      query.Granularity(in.Granularity),
+		})
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "list_imports",
+		Title:       "List imports",
+		Annotations: readOnly,
+		Description: "History of COTAHIST file imports, newest first: file name, SHA-256, file generation date, status (completed/failed/noop), base revision after the import, and record counts (accepted, duplicated, conflicted, out_of_scope). " +
+			"'open_conflicts' > 0 means the file disagreed with data already in the base and the user has not decided which to keep. " +
+			"Importing is done by the user through the CLI; this server is read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in importsIn) (*mcp.CallToolResult, *query.ImportsResult, error) {
+		out, err := svc.ListImports(ctx, query.ImportsParams{Status: in.Status, Limit: in.Limit, BeforeID: in.BeforeID})
+		return nil, out, err
+	})
+
+	return s
+}
+
+// Run serves over stdio until ctx is cancelled or the client disconnects.
+func Run(ctx context.Context, svc *query.Service, version string) error {
+	return New(svc, version).Run(ctx, &mcp.StdioTransport{})
+}
+
+// --- tool inputs -----------------------------------------------------------
+
+type searchIn struct {
+	Text   string `json:"text,omitempty" jsonschema:"Ticker prefix, short-name substring or exact ISIN. Empty lists everything (up to limit)."`
+	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type code, e.g. 010 = cash market."`
+	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI code, e.g. 02 standard lot, 12 real-estate fund, 14 ETF/other funds, 96 odd lot."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Max instruments to return (default 50, max 500)."`
+}
+
+type historyIn struct {
+	CodNeg string `json:"codneg" jsonschema:"Ticker, e.g. PETR4."`
+	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type filter (default: all markets in the base)."`
+	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI filter; use when the ticker has more than one series."`
+	From   string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD. Empty = from the first observation."`
+	To     string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD. Empty = to the last observation."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Rows per page (default 500, max 5000)."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"Opaque cursor from a previous page's next_cursor."`
+}
+
+type latestIn struct {
+	CodNegs []string `json:"codnegs" jsonschema:"Tickers to look up."`
+	TpMerc  string   `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI  string   `json:"codbdi,omitempty" jsonschema:"BDI filter."`
+}
+
+type coverageIn struct {
+	CodNeg      string `json:"codneg,omitempty" jsonschema:"Ticker to detail; empty for the whole base."`
+	TpMerc      string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI      string `json:"codbdi,omitempty" jsonschema:"BDI filter."`
+	Granularity string `json:"granularity,omitempty" jsonschema:"'year' (default) or 'month'."`
+}
+
+type importsIn struct {
+	Status   string `json:"status,omitempty" jsonschema:"completed, failed or noop; empty for all."`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Rows per page (default 50)."`
+	BeforeID int64  `json:"before_id,omitempty" jsonschema:"Return imports with id lower than this (from next_before_id)."`
+}
+
+// --- plumbing --------------------------------------------------------------
+
+func optDate(s, name string) (civil.Date, error) {
+	if strings.TrimSpace(s) == "" {
+		return civil.Date{}, nil
+	}
+	d, err := civil.Parse(s)
+	if err != nil {
+		return civil.Date{}, fmt.Errorf("%s: %w", name, err)
+	}
+	return d, nil
+}
+
+// outputSchemaOptions teach the schema generator that our value types
+// serialise as strings.
+var outputSchemaOptions = &jsonschema.ForOptions{
+	TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[civil.Date]():      {Types: []string{"string", "null"}, Description: "YYYY-MM-DD; null when unset"},
+		reflect.TypeFor[dec.Cents]():       {Type: "string", Description: "Exact decimal with two places, as a string, e.g. \"41.30\"."},
+		reflect.TypeFor[json.RawMessage](): {Type: "object"},
+	},
+}
+
+// addTool registers a typed tool whose structured output is also rendered as
+// JSON text content, for clients that ignore structuredContent.
+func addTool[In any, Out any](s *mcp.Server, t *mcp.Tool, h func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, Out, error)) {
+	schema, err := jsonschema.For[Out](outputSchemaOptions)
+	if err != nil {
+		panic(fmt.Sprintf("mcpserver: output schema for %s: %v", t.Name, err))
+	}
+	t.OutputSchema = schema
+	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			// A plain error becomes a tool result with IsError=true (the SDK
+			// does the wrapping), so the model sees the message instead of a
+			// protocol failure.
+			return nil, out, err
+		}
+		if res == nil {
+			b, _ := json.Marshal(out)
+			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+		}
+		return res, out, nil
+	})
+}

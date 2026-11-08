@@ -1,0 +1,18 @@
+# binaries
+/didi
+/dist/
+
+# local data (never commit B3 files or the database)
+/data/
+*.db
+*.db-wal
+*.db-shm
+COTAHIST*.ZIP
+COTAHIST*.TXT
+cotahist*.zip
+cotahist*.txt
+
+# editor
+.idea/
+.vscode/
+.DS_Store

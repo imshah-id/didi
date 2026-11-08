@@ -1,0 +1,218 @@
+// Package cli is the local administration interface: imports, inspection and
+// conflict resolution. Queries are also available here for debugging, but the
+// CLI is a consumer of the query core like any other adapter.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/phbpx/didi/internal/ingest"
+	"github.com/phbpx/didi/internal/mcpserver"
+	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/store"
+)
+
+// Version is set by the build.
+var Version = "dev"
+
+// app carries the parsed global flags and opened store.
+type app struct {
+	dataDir string
+	json    bool
+	stdout  io.Writer
+	stderr  io.Writer
+	db      *store.DB
+}
+
+const usage = `didi — local base of B3 historical quotes
+
+Usage: didi [--data DIR] [--json] <command> [args]
+
+Commands:
+  import <file>...        import COTAHIST TXT/ZIP files
+  imports                 list import history
+  conflicts               list conflicts (open by default)
+  resolve                 settle conflicts (--accept-incoming | --keep-existing)
+  search <text>           find instruments by ticker, name or ISIN
+  query <ticker>          daily series
+  latest <ticker>...      last observation per ticker
+  coverage [ticker]       what the base holds
+  backup <dir>            consistent copy of the database and original files
+  mcp                     serve the MCP server over stdio
+  version                 print version
+
+Global flags:
+  --data DIR   data directory (default $DIDI_HOME or ~/.didi)
+  --json       machine-readable output
+
+Run "didi <command> -h" for command flags.
+`
+
+// Main runs the CLI and returns the process exit code.
+func Main(args []string, stdout, stderr io.Writer) int {
+	a := &app{stdout: stdout, stderr: stderr}
+	fs := flag.NewFlagSet("didi", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	fs.StringVar(&a.dataDir, "data", "", "data directory")
+	fs.BoolVar(&a.json, "json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		fs.Usage()
+		return 2
+	}
+	cmd, rest := rest[0], rest[1:]
+	if cmd == "version" {
+		fmt.Fprintln(stdout, "didi", Version)
+		return 0
+	}
+	if cmd == "help" || cmd == "-h" || cmd == "--help" {
+		fs.Usage()
+		return 0
+	}
+
+	dir, err := a.resolveDataDir()
+	if err != nil {
+		return a.fail(err)
+	}
+	a.db, err = store.Open(dir)
+	if err != nil {
+		return a.fail(err)
+	}
+	defer a.db.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch cmd {
+	case "import":
+		return a.cmdImport(ctx, rest)
+	case "imports":
+		return a.cmdImports(ctx, rest)
+	case "conflicts":
+		return a.cmdConflicts(ctx, rest)
+	case "resolve":
+		return a.cmdResolve(ctx, rest)
+	case "search":
+		return a.cmdSearch(ctx, rest)
+	case "query":
+		return a.cmdQuery(ctx, rest)
+	case "latest":
+		return a.cmdLatest(ctx, rest)
+	case "coverage":
+		return a.cmdCoverage(ctx, rest)
+	case "backup":
+		return a.cmdBackup(ctx, rest)
+	case "mcp":
+		return a.cmdMCP(ctx, rest)
+	default:
+		fmt.Fprintf(stderr, "didi: unknown command %q\n\n", cmd)
+		fs.Usage()
+		return 2
+	}
+}
+
+func (a *app) resolveDataDir() (string, error) {
+	if a.dataDir != "" {
+		return a.dataDir, nil
+	}
+	if env := os.Getenv("DIDI_HOME"); env != "" {
+		return env, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".didi"), nil
+}
+
+func (a *app) fail(err error) int {
+	if a.json {
+		json.NewEncoder(a.stderr).Encode(map[string]string{"error": err.Error()})
+	} else {
+		fmt.Fprintln(a.stderr, "didi:", err)
+	}
+	return 1
+}
+
+func (a *app) emit(v any) {
+	enc := json.NewEncoder(a.stdout)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+func (a *app) flags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+	return fs
+}
+
+// parse accepts flags before and after positional arguments ("didi query
+// PETR4 --from 2024-01-01"), which the standard flag package does not. It
+// returns the positional arguments and whether parsing succeeded.
+func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, bool) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, false
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, true
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
+func (a *app) cmdMCP(ctx context.Context, args []string) int {
+	fs := a.flags("mcp")
+	if _, ok := a.parse(fs, args); !ok {
+		return 2
+	}
+	// Nothing may be written to stdout except protocol frames.
+	fmt.Fprintf(a.stderr, "didi mcp: serving %s over stdio (revision ", a.db.Dir)
+	if rev, err := store.Revision(ctx, a.db); err == nil {
+		fmt.Fprintf(a.stderr, "%d)\n", rev)
+	} else {
+		fmt.Fprintln(a.stderr, "?)")
+	}
+	if err := mcpserver.Run(ctx, query.New(a.db), Version); err != nil && !errors.Is(err, context.Canceled) {
+		return a.fail(err)
+	}
+	return 0
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func statusGlyph(r *ingest.Result) string {
+	switch r.Status {
+	case ingest.StatusCompleted:
+		return "ok  "
+	case ingest.StatusNoop:
+		return "noop"
+	default:
+		return "FAIL"
+	}
+}

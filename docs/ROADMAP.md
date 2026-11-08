@@ -1,0 +1,225 @@
+# Didi — Roadmap
+
+**Status:** em execução  
+**Data:** 08/11/2026  
+**Referência:** [PRD.md](PRD.md)
+
+**Progresso (08/11/2026):** defaults da F0 aceitos pelo usuário. F1, F2 e F3
+implementadas e verificadas com testes automatizados (33). F4: **carga
+completa realizada** na base real — anuais 2021–2026, mensais 01–10/2026 e
+diários 03–06/11/2026 (21 arquivos, 1.855.069 observações, 4.173
+instrumentos, 224 MB). Dois desvios do layout encontrados e corrigidos (ver
+F4). Falta na F4: validação do MCP no cliente, teste offline explícito e
+`docs/BACKUP.md`.
+
+Cada fase entrega algo utilizável de ponta a ponta (tracer bullet) e só avança
+quando os critérios de saída forem cumpridos. Esforços são indicativos para um
+desenvolvedor solo, em tempo parcial, e servem para comparar fases entre si —
+não como compromisso de prazo.
+
+```
+F0 Definição ─► F1 Fundação ─► F2 Confiabilidade ─► F3 MCP ─► F4 Hardening ─► MVP
+                                                                              │
+                                              F5 Atualização ◄────────────────┤
+                                              F6 Séries ajustadas ◄───────────┤
+                                              F7 Plataforma ◄─────────────────┘
+```
+
+---
+
+## Fase 0 — Definição
+
+**Objetivo:** fechar as decisões que alteram o MVP.  
+**Esforço:** ~1 semana (calendário, não de trabalho).
+
+| Entrega | Detalhe |
+| --- | --- |
+| PRD revisado | Vetar ou confirmar os defaults da seção 2 (universo, janela, SQLite, stdio, atualização manual) |
+| Decisões residuais | Operações prioritárias, mecanismo de substituição de conflito, hardware de referência (PRD §10) |
+| Amostras de dados | Obter manualmente na B3: 1 arquivo anual completo + 2 diários (um dentro do anual, um posterior) + 1 mensal |
+| Layout verificado | Tabela de posições/escalas extraída do PDF oficial, versionada em `docs/` |
+
+**Critério de saída:** nenhum item da seção 10 do PRD sem decisão; amostras em disco.
+
+> **Estado: concluída.** Defaults aceitos em 08/11/2026. Amostras anuais
+> (2021–2026), mensais (2026) e diárias obtidas via `b3download` (URL
+> `bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<tipo>.ZIP`). Layout
+> verificado contra arquivos reais e documentado em `internal/cotahist/layout.go`.
+
+---
+
+## Fase 1 — Fundação (tracer bullet)
+
+**Objetivo:** importar um arquivo real e consultar um ativo pela CLI.  
+**Esforço:** ~2–3 semanas.
+
+| Entrega | Detalhe |
+| --- | --- |
+| Leitor COTAHIST | Parser streaming de largura fixa; valida `00`/`01`/`99`, contagem do trailer, campos obrigatórios; erros com arquivo + linha |
+| Suporte ZIP | Abrir ZIP em streaming sem extrair para disco |
+| Schema SQLite v1 | Tabelas `imports`, `instruments`, `observations`; chave de identidade do PRD RF-04; índice `(instrumento, data_pregao)`; decimais como inteiros escalados |
+| Ingestão transacional | Carga inteira em uma transação; falha = rollback; hash SHA-256 do arquivo em `imports` |
+| CLI mínima | `didi import <arquivo>`, `didi query <ticker> --from --to`, `didi imports` |
+| Núcleo de consultas | Pacote Go independente de CLI/MCP, com testes de comportamento |
+
+**Fora desta fase:** dedup entre arquivos, conflitos, cobertura, MCP.
+
+**Critério de saída:** o anual de amostra importa inteiro; contagens batem com o
+trailer; amostra de 10 cotações conferida manualmente contra o TXT; memória
+limitada durante a carga (medida, não estimada).
+
+> **Estado: concluída** (com o diário; o anual fica para a F4). Pacotes
+> `cotahist`, `store`, `ingest`, `query`, `cli`. Diário real: 14.990
+> registros, 1.464 à vista, 53 ms, 25 MB RSS; PETR4 conferido campo a campo.
+
+---
+
+## Fase 2 — Confiabilidade dos dados
+
+**Objetivo:** reimportar e sobrepor arquivos com segurança.  
+**Esforço:** ~2 semanas.
+
+| Entrega | Detalhe |
+| --- | --- |
+| Idempotência | Reimportar arquivo com mesmo hash = no-op reportado; mesma observação de arquivo diferente = duplicata contada |
+| Conflitos | Mesma identidade, valores diferentes → registrado em `conflicts`, carga continua, resumo no final |
+| Substituição explícita | Operação da CLI definida na F0 (`didi resolve ...`), com histórico de quem/quando/o quê |
+| Revisão da base | Contador monotônico incrementado por carga concluída; exposto em todas as consultas |
+| Cobertura | `didi coverage [ticker]`: intervalo, nº de observações, lacunas por mês |
+| Universo | Registros com `TPMERC ≠ 010` contados como "fora do escopo" e não persistidos |
+| Validação da chave | Confirmar unicidade da chave de identidade no anual completo; ajustar schema se necessário |
+
+**Critério de saída:** cenários do PRD §8 "Reimportar", "Sobrepostos",
+"Conflitantes", "Interromper" com teste automatizado passando sobre os arquivos
+de amostra.
+
+> **Estado: concluída.** Mecanismo de substituição decidido e implementado:
+> `didi resolve` por conflito ou por carga, `--accept-incoming` ou
+> `--keep-existing`, `--reason` obrigatório, com guarda contra conflito
+> obsoleto. Validação da chave em volume anual fica para a F4.
+
+---
+
+## Fase 3 — Acesso MCP
+
+**Objetivo:** assistente consulta a base.  
+**Esforço:** ~1–2 semanas.
+
+| Entrega | Detalhe |
+| --- | --- |
+| Servidor MCP stdio | `didi mcp`; cinco tools do PRD RF-08 como adaptador fino sobre o núcleo |
+| Contratos | Schemas de entrada/saída, limites de página, erros tipados, resposta explícita de "sem dados" |
+| Semântica nas descrições | Avisos de preço não ajustado, fator de cotação e moeda nas descrições das tools e no payload |
+| Paginação consistente | Cursor que inclui a revisão; página com revisão diferente retorna erro orientando reinício |
+| Validação no cliente | Configurar em Claude Desktop/Claude Code; roteiro de perguntas reais ("histórico de PETR4 em 2024", "quais FIIs têm dados?") |
+
+**Critério de saída:** cenário "Conectar cliente MCP" do PRD §8 passando;
+assistente responde ao roteiro sem alucinar valores nem tratar preço como retorno.
+
+> **Estado: implementada; validação no cliente pendente.** Cinco tools com
+> schema de saída, anotações read-only e avisos semânticos nas descrições;
+> testadas via transporte em memória e via handshake stdio real. Falta
+> configurar no Claude Desktop/Claude Code e rodar o roteiro de perguntas.
+
+---
+
+## Fase 4 — Hardening e MVP
+
+**Objetivo:** cumprir a definição de "MVP pronto" (PRD §11).  
+**Esforço:** ~1–2 semanas.
+
+| Entrega | Detalhe |
+| --- | --- |
+| Carga completa | Importar todos os anuais da janela definida; registrar tempo, memória, disco por arquivo |
+| Backup/restore | Documento `docs/BACKUP.md`; procedimento executado uma vez (copiar `.db` + diretório de originais, restaurar, consultar, importar novo arquivo) |
+| Suíte de testes | Todos os cenários do PRD §8 automatizados; arquivos sintéticos para casos de borda + amostras reais para aderência |
+| Modo offline | Teste explícito com rede desligada |
+| Documentação | README com instalação, uso da CLI, configuração do MCP, glossário linkado |
+
+**Critério de saída:** todos os seis itens do PRD §11 verdadeiros. **→ MVP.**
+
+> **Estado: em andamento.** Carga completa feita em 08/11/2026 (Apple Silicon):
+>
+> | Arquivo | Registros | Aceitos (à vista) | Tempo | RSS |
+> | --- | --- | --- | --- | --- |
+> | A2021 | 1.831.862 | 277.399 | 4,6 s | 43 MB |
+> | A2022 | 2.117.440 | 308.865 | 6,6 s | 43 MB |
+> | A2023 | 2.257.424 | 307.936 | 7,5 s | 43 MB |
+> | A2024 | 2.635.561 | 322.397 | 8,4 s | 43 MB |
+> | A2025 | 3.174.698 | 335.874 | 10,6 s | 44 MB |
+> | A2026 (até 06/11) | 3.429.676 | 302.598 | 9,3 s | 43 MB |
+> | M01–M10/2026 | ~320k cada | 0 (todos duplicados) | ~0,7 s | — |
+> | D03–D06/11/2026 | ~16k cada | 0 (todos duplicados) | ~40 ms | — |
+>
+> Zero conflitos entre mensais/diários e o anual. Consultas: série de 5 anos
+> de PETR4 (1.458 linhas) em 10 ms; `latest` e `search` < 10 ms.
+>
+> **Desvios do layout encontrados em volume (e tratados no leitor):**
+> 1. `TOTREG` nos anuais **2025 e 2026** conta só registros `01`; nos anuais
+>    2021–2024 e nos diários conta todas as linhas. O leitor aceita ambos.
+> 2. `A2026` tem **uma** linha com acento em UTF-8 (`FROTA OCEÂNI`, 246
+>    bytes) num arquivo Latin-1. O leitor transcodifica quando a linha tem
+>    exatamente 245 caracteres em UTF-8.
+>
+> **Backup/restore executado** (08/11/2026): `didi backup` (VACUUM INTO) em
+> 2,3 s → 208 MB + 20 originais; na cópia, a série de PETR4 tem o mesmo hash
+> e a mesma revisão, e uma nova carga funciona. Procedimento em
+> [BACKUP.md](BACKUP.md).
+>
+> **MCP registrado no Claude Code** (`claude mcp add --scope user didi --
+> ~/.local/bin/didi mcp`, binário 0.1.0); health check "Connected". O
+> roteiro de perguntas no assistente ainda não foi rodado — precisa de uma
+> sessão nova do cliente.
+>
+> Itens do PRD §11: 1 ✅ · 2 ✅ · 3 ✅ (sobrepostos sem duplicar; nenhum
+> conflito real surgiu, mas o cenário está coberto por teste) · 4 ◐ (tools
+> funcionam via stdio e o servidor conecta no cliente; falta o roteiro
+> conversacional) · 5 ✅ (34 testes) · 6 ✅.
+
+---
+
+## Pós-MVP
+
+Ordem sugerida por valor para a plataforma futura. Cada fase vira um PRD
+próprio antes de começar.
+
+### Fase 5 — Atualização
+
+- Comando `didi update` que aceita um diretório com novos diários e importa só
+  os ainda não carregados.
+- Avaliar fonte autorizada para aquisição automática; enquanto não houver, fica manual.
+- Alerta de defasagem: "última observação há N pregões".
+
+### Fase 6 — Eventos corporativos e séries ajustadas
+
+- Modelo de eventos (proventos, desdobramentos, grupamentos) com proveniência própria.
+- Série ajustada calculada sob demanda, **nunca substituindo** a série bruta.
+- Tool MCP `get_adjusted_history` separada, com fator de ajuste explícito por data.
+- Reconciliação assistida de trocas de ticker (proposta → confirmação manual).
+
+### Fase 7 — Integração com a plataforma
+
+- API Go (interface do núcleo) estável e versionada; eventualmente HTTP/gRPC local.
+- Indicadores derivados (retornos, médias móveis, volatilidade) como camada sobre o núcleo.
+- Avaliar DuckDB/Parquet para analítica se o SQLite virar gargalo.
+
+### Não planejado
+
+Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,
+redistribuição de dados — conforme PRD §9.
+
+---
+
+## Dependências entre fases
+
+| Fase | Depende de | Bloqueia |
+| --- | --- | --- |
+| F0 | — | tudo |
+| F1 | F0 (amostras, layout, schema) | F2, F3 |
+| F2 | F1 | F4 |
+| F3 | F1 (núcleo); F2 para revisão/paginação | F4 |
+| F4 | F2, F3 | pós-MVP |
+| F5–F7 | MVP | — |
+
+F2 e F3 podem andar em paralelo após F1 se a paginação por revisão da F3 for
+adiada para o final da F2.
