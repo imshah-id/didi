@@ -113,6 +113,11 @@ usado), `events_used` e `revision`. Com `source=adjusted` e `mode=all`, o
 retorno total aproxima preço + proventos brutos sem reinvestimento — não é
 retorno total líquido. PRD em [docs/PRD-F7-INTEGRACAO.md](docs/PRD-F7-INTEGRACAO.md).
 
+O Didi **não recomenda** comprar, vender ou manter: expõe fatos e estatísticas
+derivadas; o juízo fica com a pessoa ou com a plataforma, fora deste módulo.
+As tools MCP dizem isso ao assistente. Decisão e razões em
+[docs/adr/0001-recomendacoes.md](docs/adr/0001-recomendacoes.md).
+
 ### Particularidades da fonte já tratadas
 
 - `TOTREG` do trailer: nos anuais 2025+ conta só registros `01`; nos anuais

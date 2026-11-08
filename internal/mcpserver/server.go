@@ -25,6 +25,12 @@ import (
 	"github.com/phbpx/didi/internal/types/dec"
 )
 
+// AdviceCaveat implements ADR-0001: Didi states facts and derived statistics,
+// never recommendations. It goes into the server instructions and into the
+// tools an assistant would reach for when asked "should I buy?".
+const AdviceCaveat = "NO RECOMMENDATIONS: Didi does not recommend buying, selling or holding anything, and nothing it returns is a buy/sell signal. " +
+	"If the user asks whether to buy or sell, present the facts (prices, events, indicators) and state plainly that any conclusion is yours, not the system's, that it is not investment advice and does not replace a licensed professional (Brazilian CVM rules apply to recommendations made to others)."
+
 // EventCaveats travel with the events and adjusted-series tools.
 var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
 	"Events with status 'proposto' were suggested by a price-jump detector and are NOT applied to adjusted series until a person confirms them.",
@@ -45,7 +51,7 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 	}, &mcp.ServerOptions{
 		Instructions: "Didi serves a LOCAL base of B3 (Brazilian exchange) daily historical quotes imported from COTAHIST files. " +
 			"Coverage depends on what the user has imported: always check get_coverage or the 'instruments' field of a response before concluding that data does not exist. " +
-			Caveats,
+			Caveats + " " + AdviceCaveat,
 	})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
 
@@ -154,7 +160,7 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		Description: "Daily series of a ticker with prices adjusted backwards for confirmed corporate events, returning per row the cumulative 'factor', adjusted open/high/low/average/close/bid/ask and adjusted quantity, plus the raw fields. " +
 			"The header lists 'events_used' and 'unadjustable' stretches (rows there have adjustable=false and no adjusted prices); 'strict' turns any such stretch into an error. " +
 			"mode='all' (default) applies share-count events AND cash distributions (market-standard adjusted close); mode='stock' applies only share-count events. " +
-			"Paginated like get_price_history (follow next_cursor; bound to 'revision'). Use get_price_history for the raw, as-traded series. " + EventCaveats,
+			"Paginated like get_price_history (follow next_cursor; bound to 'revision'). Use get_price_history for the raw, as-traded series. " + EventCaveats + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in adjustedIn) (*mcp.CallToolResult, *events.AdjustedPage, error) {
 		p := events.AdjustParams{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Mode: in.Mode, Strict: in.Strict, Limit: in.Limit, Cursor: in.Cursor}
 		var err error
@@ -178,7 +184,7 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		Annotations: readOnly,
 		Description: "Return and risk indicators of one ticker over a window, computed in one call instead of downloading the series: total return, CAGR, annualized volatility, max drawdown (with peak/trough dates), high/low, best/worst day; optionally rolling rows with SMA/EMA, rolling volatility and drawdown. " +
 			"source='adjusted' (default) uses the event-adjusted series (mode 'all' = share-count events + gross cash distributions, so total_return ≈ pre-tax price+dividend return without reinvestment; mode 'stock' = share-count events only); source='raw' uses as-traded prices. " +
-			"ALWAYS report 'source', 'covered' (the stretch actually used; 'clipped' says it is shorter than requested), 'events_used' and 'revision'. A ticker with more than one series (BDI) needs 'codbdi'. " + EventCaveats,
+			"ALWAYS report 'source', 'covered' (the stretch actually used; 'clipped' says it is shorter than requested), 'events_used' and 'revision'. A ticker with more than one series (BDI) needs 'codbdi'. " + EventCaveats + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in indicatorsIn) (*mcp.CallToolResult, *analytics.Result, error) {
 		p := analytics.Params{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Source: in.Source, Mode: in.Mode, Rolling: in.Rolling,
 			Params: indicators.Params{Windows: in.Windows, VolWindow: in.VolWindow}}

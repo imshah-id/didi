@@ -295,7 +295,9 @@ Os módulos, contratos e plano de testes serão revisados antes do desenvolvimen
 - Interface gráfica, painel web ou aplicativo de investimentos.
 - Dados em tempo real ou intradiários.
 - Execução de ordens ou integração com corretoras.
-- Carteiras, recomendações de investimento e backtests.
+- Carteiras e backtests.
+- Recomendações de investimento — por decisão permanente, não só do MVP:
+  [ADR-0001](adr/0001-recomendacoes.md).
 - Indicadores técnicos e comparações de rentabilidade.
 - Construção de séries ajustadas por eventos corporativos.
 - Reconciliação automática de mudanças de ticker e reorganizações de emissores.

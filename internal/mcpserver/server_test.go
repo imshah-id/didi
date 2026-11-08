@@ -107,6 +107,13 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 				t.Errorf("%s description lacks the unadjusted-price caveat", tl.Name)
 			}
 		}
+		// ADR-0001: the tools an assistant reaches for when asked "should I
+		// buy?" carry the no-recommendation framing.
+		if tl.Name == "get_indicators" || tl.Name == "get_adjusted_history" {
+			if !strings.Contains(tl.Description, "NO RECOMMENDATIONS") {
+				t.Errorf("%s description lacks the no-advice caveat (ADR-0001)", tl.Name)
+			}
+		}
 	}
 }
 
