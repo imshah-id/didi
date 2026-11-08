@@ -1,0 +1,347 @@
+# Didi — Fase 11: carteira
+
+**Status:** rascunho para revisão · **Data:** 08/11/2026  
+**Entrega desta etapa:** definição do produto, sem implementação.  
+**Base:** [CASOS-DE-USO.md](CASOS-DE-USO.md) UC-13, [PRD-F6](PRD-F6-EVENTOS.md)
+(eventos confirmados), [PRD-F7](PRD-F7-INTEGRACAO.md) (indicadores e portas),
+[PRD-F9](PRD-F9-BENCHMARK.md) (benchmark e IPCA),
+[ADR-0001](adr/0001-recomendacoes.md) (o Didi não recomenda).
+
+## 1. Problema
+
+Tudo o que o Didi responde hoje é sobre **um ativo**: PETR4 rendeu tanto,
+pagou tanto, bateu o CDI. A pergunta que a pessoa realmente faz é "**a minha
+carteira** rendeu quanto?", e ela não tem resposta sem três coisas que a base
+não tem: o que foi comprado e vendido, quando e a que preço; a posição que
+isso gera em cada data; e um método de rentabilidade que trate aportes e
+retiradas de forma honesta.
+
+É também a fase que mais depende de decisões de produto, porque toca custódia
+(o que é uma carteira, de quem, em quantas corretoras), custo (como o custo
+de aquisição é apurado) e imposto (o que o Didi calcula e o que deixa para a
+pessoa). Este PRD propõe defaults para cada uma e marca as que merecem ADR.
+
+## 2. Objetivo e solução proposta
+
+Adicionar ao Didi um **livro de movimentações com proveniência própria** e,
+sobre ele, **posições, custo e rentabilidade calculados sob demanda** a partir
+dos preços e dos eventos confirmados que a base já tem. Três pilares, com a
+mesma disciplina das fases anteriores:
+
+1. **Movimentações são fatos registrados pela pessoa** (CLI ou CSV), nunca
+   deduzidos: compra, venda, subscrição, transferência de custódia, aporte e
+   retirada de caixa, provento recebido (opcional), venda de frações.
+   Cada uma tem origem, arquivo e linha, trilha de auditoria; corrigir é
+   cancelar e recriar, com motivo.
+2. **Posição, custo médio e caixa são derivações**, recalculadas a cada
+   consulta a partir das movimentações e dos eventos sobre ações
+   (desdobramento, grupamento, bonificação) **confirmados** na base. Nada é
+   persistido além das movimentações.
+3. **Rentabilidade usa só o que a base sabe**: valor da carteira dia a dia
+   pelos fechamentos do COTAHIST, proventos em dinheiro pelos eventos
+   confirmados × posição na data-com, retorno ponderado pelo tempo (TWR) e
+   pelo dinheiro (MWR/XIRR), comparação com CDI/BOVA11 (F9) e deflação pelo
+   IPCA (F9.1) reaproveitando o que existe.
+
+O que **não** muda: a série bruta, os eventos e as séries de referência
+continuam exatamente como estão; a carteira só lê deles.
+
+## 3. Modelo
+
+### 3.1 Entidades
+
+| Entidade | O que é | Persistida? |
+| --- | --- | --- |
+| **Carteira** (`portfolios`) | Nome, descrição, moeda (`R$`), criada em. Uma base pode ter várias ("principal", "filhos", "teste") | Sim |
+| **Movimentação** (`movements`) | Fato datado sobre uma carteira: tipo, data do negócio, instrumento (ISIN + ticker negociado), quantidade, preço unitário, custos, valor, conta/corretora (texto livre, opcional), nota, origem (`manual`, `csv`, `b3_extrato`), import_id + linha, status (`ativo` / `cancelado`), motivo, revisão | Sim |
+| **Auditoria** (`movement_changes`) | Toda criação e cancelamento, com antes/depois e motivo | Sim |
+| **Posição** | Por carteira × ISIN em uma data: quantidade, custo total, preço médio, frações pendentes | Não — derivada |
+| **Caixa** | Saldo em R$ da carteira em uma data (ver 3.4) | Não — derivada |
+| **Valorização** | Posição × fechamento da data (ou último fechamento anterior, declarado) + caixa | Não — derivada |
+| **Fluxo externo** | Aportes e retiradas (explícitos ou implícitos, ver 3.4): o que separa TWR de MWR | Não — derivada |
+
+Identidade do instrumento: a movimentação guarda o **ticker como negociado**
+e o **ISIN resolvido na data do negócio** a partir de `observations`. A
+posição agrupa por **ISIN**, então `PETR4F` (fracionário) soma em `PETR4`, e
+uma troca de ticker (UC-16) não parte a posição. Ticker sem cotação na data
+(ou ambíguo) exige `--isin`; nunca se adivinha.
+
+### 3.2 Tipos de movimentação
+
+| Tipo | Efeito na quantidade | Efeito no custo | Efeito no caixa |
+| --- | --- | --- | --- |
+| `compra` | +q | +(q × preço + custos) | −(q × preço + custos) |
+| `venda` | −q (erro se > posição) | −(q × PM); resultado realizado = q × preço − custos − q × PM | +(q × preço − custos) |
+| `subscricao` | +q | +(q × preço de emissão + custos) | −idem |
+| `transferencia_entrada` | +q | +custo informado (obrigatório) | 0 |
+| `transferencia_saida` | −q | −(q × PM) | 0 |
+| `venda_fracao` | zera a fração pendente do evento referido | −(fração × PM) | +valor creditado |
+| `provento_recebido` | 0 | 0 | +valor líquido (sobrepõe a estimativa do evento, ver 3.5) |
+| `aporte` / `retirada` | 0 | 0 | ±valor; **fluxo externo** |
+
+Não existem: posição vendida, day-trade, aluguel, derivativos, moeda
+estrangeira. Venda acima da posição é erro, não posição negativa.
+
+### 3.3 Eventos sobre ações (automáticos)
+
+Um evento **confirmado** de `desdobramento`, `grupamento` ou `bonificacao`
+para o ISIN, com data ex dentro do período em que há posição, é aplicado na
+data ex, usando o mesmo fator da série ajustada:
+
+- quantidade nova = ⌊quantidade × num / den⌋; a parte fracionária fica como
+  **fração pendente** (a companhia vende as frações em leilão e credita o
+  dinheiro depois; a pessoa registra `venda_fracao` quando souber o valor);
+- desdobramento e grupamento não alteram o custo total (o PM muda pela
+  quantidade);
+- bonificação aumenta o custo total pelo **valor unitário atribuído** quando
+  o evento o traz (`detail_json`), e por zero com aviso quando não traz — é a
+  regra da Receita para custo de ações bonificadas, e a pessoa pode corrigir
+  por uma movimentação manual.
+
+Eventos `proposto`, `rejeitado` ou `cancelado` nunca entram. A resposta
+declara `events_applied` (ids), como a série ajustada declara
+`events_used`.
+
+### 3.4 Caixa e fluxos externos
+
+Sem caixa, a rentabilidade mente: ou os proventos "somem" da carteira, ou
+toda compra parece aporte. Mas exigir que a pessoa escriture cada aporte
+afasta o uso casual. Proposta: **caixa implícito**.
+
+- A carteira tem um saldo de caixa, começando em zero, que não rende nada
+  (declarado nas notas).
+- Vendas e proventos creditam o caixa; compras debitam.
+- Se uma compra deixaria o caixa negativo, o Didi registra um **aporte
+  implícito** do valor que faltou, na mesma data. Ele aparece em
+  `flows` com `implicit: true`, nunca é persistido.
+- `aporte` e `retirada` explícitos existem para quem quer o retrato fiel
+  (dinheiro parado na corretora, saque de proventos). Com eles, o implícito
+  só acontece quando ainda assim faltar dinheiro.
+
+Resultado: quem só registra compras e vendas obtém TWR e MWR corretos para
+"o dinheiro que entrou e o que saiu"; quem registra tudo obtém o retrato da
+conta na corretora. Em ambos os casos a resposta diz qual foi.
+
+### 3.5 Proventos
+
+Para cada evento em dinheiro **confirmado** do ISIN com data-com em que a
+carteira tinha posição: valor estimado = quantidade na data-com × valor
+bruto por unidade. Crédito no caixa na **data de pagamento** (ou na data
+ex, declarado, quando o evento não tem data de pagamento).
+
+- `dividendo` e `rendimento`: bruto (isentos para pessoa física na regra
+  vigente até 2025; a tributação de dividendos a partir de 2026 depende do
+  total recebido, que o Didi não conhece — por isso **bruto, declarado**).
+- `jcp`: líquido de 15 % retidos na fonte — regra estável, declarada em
+  `notes`.
+- `provento_dinheiro` (tipo genérico da CVM): bruto, com aviso.
+
+Uma movimentação `provento_recebido` com o mesmo ISIN e data de pagamento
+**substitui** a estimativa (o valor que caiu na conta vale mais que o
+cálculo). O relatório mostra `estimated` e `recorded` lado a lado.
+
+### 3.6 Custo médio
+
+Preço médio ponderado por carteira × ISIN, incluindo custos de aquisição,
+reduzido nas vendas pelo PM vigente — a convenção da Receita Federal para
+pessoa física. Lotes (FIFO/LIFO) ficam fora: não são usados no Brasil e
+complicariam o modelo sem comprador.
+
+Custos (corretagem, emolumentos, ISS) entram pela coluna `fees` da
+movimentação, se informados; **nunca são estimados**. O extrato de
+negociação da B3 não os traz; a nota de corretagem traz.
+
+### 3.7 Rentabilidade
+
+| Medida | Definição | Observações |
+| --- | --- | --- |
+| Valor da carteira em t | Σ posição × fechamento em t + caixa | Sem fechamento em t (não negociou), usa o **último anterior** e conta `stale_days` por posição |
+| Resultado | não realizado (valor − custo das posições abertas), realizado (vendas), proventos (recebidos ou estimados) | Em R$ e em % do custo |
+| **TWR** | Encadeamento diário: `Π (V_t − F_t) / V_{t−1} − 1`, com F_t os fluxos externos de t | Padrão para "como o gestor foi" — independe de quando a pessoa aportou |
+| **MWR (XIRR)** | Taxa que zera o VPL dos fluxos externos e do valor final, dias/365,25 | "Como o meu dinheiro foi"; bissecção com fallback declarado quando não converge |
+| CAGR, volatilidade, drawdown | Sobre a série diária de TWR, reutilizando `internal/analytics` | Mesmas convenções da F7 |
+| vs. benchmark | Série de TWR alinhada a CDI/BOVA11 pela F9 | Beta/correlação omitidos vs. taxas, como hoje |
+| Real | TWR deflacionado pelo IPCA em meses inteiros pela F9.1 | Mesmo recorte e declaração |
+
+Período: do primeiro dia com posição (ou `from`) até a última observação da
+base (ou `to`). Instrumento sem cotação há mais de N pregões (deslistado)
+continua valorizado pelo último fechamento, com aviso por posição.
+
+## 4. Defaults recomendados (valem salvo veto)
+
+| Tema | Default | Por quê |
+| --- | --- | --- |
+| Carteiras | Várias, nomeadas; `principal` criada no primeiro uso e assumida quando `--portfolio` é omitido | Custo zero de ter mais de uma; uso casual não precisa saber que existem |
+| Corretora/conta | Campo texto opcional por movimentação; não há entidade "conta" | A posição fiscal é por pessoa, não por corretora; agrupar por conta é um filtro, não um modelo |
+| Fonte da verdade | Movimentações; posição, caixa e custo sempre derivados | Mesmo princípio dos eventos: nada derivado é persistido |
+| Edição | Não existe. Cancelar (com motivo) e criar de novo; auditoria completa | Igual aos eventos |
+| Motivo | Obrigatório para cancelar; opcional para criar | Criar é registrar um fato da própria pessoa |
+| Custo | Preço médio incluindo custos informados; nunca estimar custos | Convenção da Receita; estimar seria inventar |
+| Caixa | Implícito (3.4), a 0 % | Honesto para quem só registra negócios, fiel para quem registra tudo |
+| Proventos | Estimados pelos eventos confirmados × posição na data-com; `provento_recebido` sobrepõe | Reaproveita a F6; o extrato real vale mais |
+| Frações | ⌊⌋ + fração pendente até `venda_fracao` | É o que acontece na custódia |
+| Data | Data do negócio (não liquidação D+2), inclusive para a posição na data-com | O direito ao provento é de quem comprou até a data-com |
+| Quantidades | Inteiras | Custódia da B3 é em unidades inteiras |
+| Dinheiro | `dec.Cents` nas movimentações; custo total em centavos; PM e rentabilidade em float64 só na resposta | Mesmo padrão do projeto |
+| Revisão | Movimentações incrementam o contador global da base | Uma só noção de "a base mudou"; cursores e caches já a entendem |
+| MCP | Tools de leitura da carteira **ligadas por default**, com `didi mcp --no-portfolio` para esconder | Uso pessoal; a pessoa decide se o assistente vê a carteira. Escrita por MCP: não, como em tudo |
+| Imposto | **Não calcula.** Expõe os insumos: vendas por mês e classe (ações, FIIs, ETFs, BDRs), resultado realizado, PM por posição, proventos por tipo | Regras mudam (dividendos 2026), têm condições que a base não conhece (isenção por total vendido, compensação de prejuízos) e erro aqui custa caro. Mesmo espírito da ADR-0001: fatos, não juízo |
+| Backup | Tabelas da carteira vão no `VACUUM INTO` como as demais | São da pessoa, na base da pessoa |
+
+## 5. Requisitos funcionais
+
+Continuam a numeração dos PRDs anteriores (último: RF-28).
+
+- **RF-29** Criar, listar e descrever carteiras; `principal` implícita.
+- **RF-30** Registrar movimentação por CLI com os tipos de 3.2; validar
+  tipo, data (≤ última observação da base + tolerância de pregões futuros
+  para compras recém-feitas), ISIN/ticker resolvido na data, quantidade
+  inteira > 0, preço e custos ≥ 0; venda/saída não pode exceder a posição.
+- **RF-31** Importar movimentações por CSV no formato do Didi (3 dialetos
+  iguais ao `events import-csv`: `,`/`;`, BOM, datas ISO ou dd/mm/aaaa,
+  vírgula decimal); atômico; idempotente por SHA-256; arquivo preservado
+  em `originals/portfolio/`; dedup por (carteira, data, tipo, ISIN,
+  quantidade, preço) com contagem de duplicadas.
+- **RF-32** Importar o **extrato de negociação da Área do Investidor da B3**
+  (XLSX/CSV baixado manualmente pela pessoa), mapeando colunas para o
+  modelo; colunas e nomes confirmados contra um arquivo real na
+  implementação, com teste sintético; sem custos (o extrato não traz).
+- **RF-33** Cancelar movimentação com motivo; nada é apagado; auditoria.
+- **RF-34** Posição em uma data: por ISIN, ticker atual, quantidade, custo
+  total, PM, frações pendentes, último fechamento e `stale_days`, valor,
+  resultado não realizado; totais e caixa; `events_applied`.
+- **RF-35** Extrato: movimentações e eventos aplicados em ordem, com caixa
+  acumulado e fluxos externos (explícitos e implícitos).
+- **RF-36** Proventos: estimados e registrados por evento, com
+  `estimated`/`recorded`, por período e por tipo.
+- **RF-37** Rentabilidade: série diária de valor e TWR; resumo com TWR,
+  MWR, CAGR, vol, drawdown, resultado por componente; `flows` declarados;
+  `notes` com as convenções (caixa a 0 %, JCP líquido, bruto nos demais).
+- **RF-38** Comparação com benchmark e retorno real reaproveitando F9/F9.1
+  sobre a série de TWR.
+- **RF-39** Vendas por mês e classe, com resultado realizado — insumo, não
+  imposto (declarado em `notes`).
+- **RF-40** Portas: CLI, MCP (leitura), HTTP (leitura), `pkg/didi`; CSV
+  (`--csv`/`format=csv`) nas respostas tabulares.
+- **RF-41** `didi status` e `get_coverage` ganham um bloco de carteira
+  (quantas, movimentações, primeira/última data) sem expor valores.
+
+## 6. Interfaces
+
+### 6.1 CLI
+
+```sh
+didi portfolio create filhos --desc "Carteira dos filhos"
+didi portfolio list
+
+didi portfolio add compra PETR4 100 @ 36.50 --date 2024-03-05 --fees 4.90 [--account XP] [--note "..."]
+didi portfolio add venda  PETR4  50 @ 40.10 --date 2024-09-12 --fees 4.90
+didi portfolio add aporte 5000 --date 2024-03-01
+didi portfolio add provento PETR4 --date 2024-08-21 --value 112.35 --note "JCP líquido no extrato"
+didi portfolio add fracao MGLU3 --event 812 --value 7.13 --date 2024-07-02
+didi portfolio import movimentos.csv [--format didi|b3] [--reason "..."]
+didi portfolio cancel 17 --reason "lançado em dobro"
+
+didi portfolio positions [--portfolio filhos] [--at 2024-12-30]
+didi portfolio statement --from 2024-01-01
+didi portfolio income --from 2024-01-01 [--by month|type|isin]
+didi portfolio performance --from 2024-01-01 [--benchmark CDI|BOVA11] [--real] [--rolling]
+didi portfolio sales --year 2024                        # vendas por mês e classe, resultado realizado
+```
+
+`--portfolio` global ao subcomando; `--json`, `--csv`, `--locale` como
+hoje. Erros de validação citam linha e coluna no CSV.
+
+### 6.2 CSV do Didi
+
+```csv
+date,type,codneg,quantity,price,fees,value,account,note
+2024-03-05,compra,PETR4,100,36.50,4.90,,XP,
+2024-09-12,venda,PETR4,50,40.10,4.90,,XP,
+2024-03-01,aporte,,,,,5000.00,,
+2024-08-21,provento_recebido,PETR4,,,,112.35,XP,JCP líquido
+```
+
+`isin` pode substituir `codneg`; `value` é obrigatório para `aporte`,
+`retirada`, `provento_recebido`, `venda_fracao` e `transferencia_entrada`
+(custo), ignorado nos demais (o Didi calcula `quantity × price ± fees`).
+
+### 6.3 MCP (leitura)
+
+`get_portfolio_positions`, `get_portfolio_performance`,
+`get_portfolio_income`, `get_portfolio_statement` — todas com
+`AdviceCaveat` e um aviso próprio: *"valores derivados de movimentações
+registradas pela pessoa; estimativas de proventos e aportes implícitos
+são declarados como tais"*. Nenhuma tool de escrita.
+
+### 6.4 HTTP e Go
+
+`GET /v1/portfolio/{positions,performance,income,statement,sales}` com
+`portfolio=` opcional; `Client.Portfolio*` em `pkg/didi` com os mesmos
+parâmetros. Escrita só pela CLI e por `pkg/didi` (a plataforma no mesmo
+processo precisa registrar movimentações).
+
+## 7. Fatias de entrega
+
+| Fatia | Entrega | Verificação |
+| --- | --- | --- |
+| **F11.1 — Livro e posição** | Schema v4 (`portfolios`, `movements`, `movement_changes`); `portfolio create/list/add/cancel/import --format didi`; `positions` e `statement` com eventos sobre ações aplicados, frações, caixa implícito | Carteira sintética com compra, split 2:1, venda, bonificação com fração: PM e quantidade conferem à mão; base real: PETR4/MGLU3/HGLG11 com eventos já confirmados |
+| **F11.2 — Rentabilidade** | `income`, `performance` (TWR, MWR, analytics, benchmark, real), bloco em `status`/`get_coverage`, tools MCP, rotas HTTP, `pkg/didi` | TWR de carteira de um ativo sem fluxos = retorno da série ajustada (modo `all`) do mesmo período; MWR com um aporte e um saque confere com planilha; roteiro MCP "minha carteira rendeu quanto vs CDI?" |
+| **F11.3 — Extrato B3 e vendas** | `import --format b3` (extrato de negociação), `sales` por mês/classe | Arquivo real da Área do Investidor importa sem conversão; reimportar é `noop`; `sales` bate com o extrato |
+
+F11.1 é o tracer bullet; nada da F11.2 precisa ser decidido para começá-la.
+
+## 8. Aceite
+
+| Cenário | Verificável |
+| --- | --- |
+| Compra 100 @ 10 + 5 de custos; split 2:1; venda 50 @ 6 | Custo 1.005 e PM 10,05 → após o split 200 ações, PM 5,025; após a venda posição 150, custo 1.005 − 251,25 = 753,75, realizado 300 − 251,25 = 48,75 (sem custos de venda) |
+| Bonificação 10 % sobre 105 ações | +10 ações, fração pendente 0,5 até `venda_fracao`; custo +10 × valor atribuído ou +0 com aviso |
+| Venda acima da posição | Erro com a posição disponível na data |
+| Só compras registradas, dividendo confirmado na base | Caixa = dividendo estimado; fluxo implícito igual à soma das compras; TWR e MWR calculados; `notes` cita caixa implícito e proventos estimados |
+| Carteira = 1 ativo, 1 compra ao fechamento, sem custos nem proventos | TWR == retorno da série bruta do período; com proventos confirmados, ≈ retorno ajustado (`all`) |
+| Mesmo CSV duas vezes | `noop`; linha nova em arquivo novo cria só ela |
+| Cancelar movimentação | Some das posições; permanece no extrato como `cancelado` com motivo; auditoria tem antes/depois |
+| MCP | `didi mcp --no-portfolio` não lista as tools; com elas, assistente responde "quanto rendeu minha carteira em 2024 vs CDI?" com `get_portfolio_performance`, citando estimativas e implícitos |
+
+## 9. Fora do escopo
+
+Cálculo de imposto (DARF, isenções, compensação de prejuízos, IR sobre
+dividendos 2026+), posição vendida, day-trade, aluguel, opções e termo,
+renda fixa, moeda estrangeira, cotas de fundos fora da B3, preços de
+mercado em tempo real, importação automática de corretoras (não há API
+aberta), alocação-alvo e rebalanceamento sugerido (ADR-0001).
+
+## 10. Riscos e decisões em aberto
+
+| # | Questão | Proposta | Bloqueia? |
+| --- | --- | --- | --- |
+| 1 | **Caixa implícito** pode surpreender quem espera "rentabilidade só dos ativos" | Expor `--cash-mode implicit|none`: em `none`, proventos são fluxo externo de saída e cada compra é aporte | Não; default decidido acima, flag na F11.2 |
+| 2 | Extrato da B3 muda de layout sem aviso | Adapter isolado, teste sintético, mensagem clara de coluna desconhecida; nunca adivinhar | Não |
+| 3 | Eventos sobre ações **não confirmados** na base (cobertura da F6 é parcial) deixam a posição errada | Aviso quando o detector tem `proposto` para um ISIN em carteira; a pessoa confirma pelo fluxo da F6 | Não |
+| 4 | Bonificação sem valor atribuído no evento | Custo zero com aviso + movimentação manual de ajuste | Não |
+| 5 | Privacidade: a carteira passa a existir no mesmo arquivo que vai para o MCP e para a API HTTP | `--no-portfolio` no MCP; HTTP já é só loopback; documentar | Não |
+| 6 | Imposto é a próxima pergunta natural ("quanto devo de DARF?") | Fora desta fase; se vier, ADR própria antes de código | — |
+
+Nenhuma bloqueia o início da F11.1.
+
+## 11. Decisões que merecem ADR
+
+1. **Custo médio, caixa implícito e imposto fora do cálculo** (ADR-0002,
+   proposta): são as três escolhas que, revertidas depois, invalidam
+   números já mostrados à pessoa. Registrar contexto, alternativas (lotes;
+   sem caixa; calcular IR) e consequências antes da F11.1.
+2. **Carteira visível ao assistente por default** (pode ficar como seção da
+   ADR-0002): é uma decisão de privacidade, não técnica.
+
+## 12. Glossário
+
+- **Data do negócio**: dia em que a ordem foi executada; a liquidação
+  financeira ocorre em D+2 e não é usada aqui.
+- **PM**: preço médio de aquisição, custo total ÷ quantidade.
+- **TWR**: retorno ponderado pelo tempo; neutraliza o momento dos aportes.
+- **MWR/XIRR**: retorno ponderado pelo dinheiro; taxa interna dos fluxos.
+- **Fluxo externo**: dinheiro que entra ou sai da carteira (aporte,
+  retirada), explícito ou implícito.
+- **Fração pendente**: parte não inteira de quantidade gerada por evento
+  sobre ações, até a venda em leilão.

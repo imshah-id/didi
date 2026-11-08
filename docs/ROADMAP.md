@@ -376,6 +376,24 @@ próprio antes de começar.
 > `originals/manual/`, idempotente por SHA-256, atômico (uma linha inválida
 > rejeita o arquivo). 80 testes. Binário 0.9.0.
 
+### Fase 11 — Carteira (UC-13)
+
+- PRD: [PRD-F11-CARTEIRA.md](PRD-F11-CARTEIRA.md) (rascunho para revisão, 08/11/2026).
+
+> **Estado (08/11/2026): definida, não iniciada.** Livro de movimentações
+> registradas pela pessoa (compra, venda, subscrição, transferência,
+> aporte/retirada, provento recebido, venda de frações; CLI e CSV, depois
+> extrato da Área do Investidor da B3), com posição, preço médio, caixa e
+> rentabilidade (TWR, MWR, benchmark F9, real F9.1) **derivados sob
+> demanda** dos preços e dos eventos confirmados da base. Defaults
+> propostos: custo médio da Receita, caixa implícito a 0 %, proventos
+> estimados pelos eventos (JCP líquido de 15 %), frações pendentes até a
+> venda em leilão, imposto **fora do cálculo** (só insumos), tools MCP de
+> leitura ligadas com `--no-portfolio` para esconder. Três fatias: F11.1
+> livro e posição (schema v4), F11.2 rentabilidade e portas, F11.3 extrato
+> B3 e vendas por mês. Antes da F11.1: ADR-0002 (custo médio, caixa
+> implícito, imposto fora).
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,
@@ -393,6 +411,7 @@ redistribuição de dados — conforme PRD §9.
 | F3 | F1 (núcleo); F2 para revisão/paginação | F4 |
 | F4 | F2, F3 | pós-MVP |
 | F5–F7 | MVP | — |
+| F11 | F6 (eventos confirmados), F7 (analytics, portas), F9/F9.1 (benchmark, IPCA) | — |
 
 F2 e F3 podem andar em paralelo após F1 se a paginação por revisão da F3 for
 adiada para o final da F2.
