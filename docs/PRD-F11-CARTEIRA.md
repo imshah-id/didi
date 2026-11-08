@@ -189,7 +189,7 @@ continua valorizado pelo último fechamento, com aviso por posição.
 | Custo | Preço médio incluindo custos informados; nunca estimar custos | Convenção da Receita; estimar seria inventar |
 | Caixa | Implícito (3.4), a 0 % | Honesto para quem só registra negócios, fiel para quem registra tudo |
 | Proventos | Estimados pelos eventos confirmados × posição na data-com; JCP líquido do IRRF por tabela datada, demais brutos; `provento_recebido` sobrepõe | Reaproveita a F6; o caixa deve ser o da conta; o extrato real vale mais |
-| Classes de ativo | `acao`, `unit`, `bdr`, `fii`, `etf` por `codbdi` + `especi` da base, tabela fechada em código; o que não casa é `desconhecida` | Classe errada induz erro fiscal (isenção por volume só vale para ações); nunca palpite |
+| Classes de ativo | `acao`, `unit`, `bdr`, `fii`, `fiagro`, `etf`, `direito`, `bonus` pelo primeiro token da `especi` normalizada, com `codbdi` só para desdobrar `CI`; tabela fechada em código (§10 item 7); o que não casa, ou ISIN em mais de uma classe, é `desconhecida` | Classe errada induz erro fiscal (isenção por volume só vale para ações); a classe tem de ser estável por ISIN entre BDIs; nunca palpite |
 | Frações | ⌊⌋ + fração pendente até `venda_fracao` | É o que acontece na custódia |
 | Data | Data do negócio (não liquidação D+2), inclusive para a posição na data-com | O direito ao provento é de quem comprou até a data-com |
 | Quantidades | Inteiras | Custódia da B3 é em unidades inteiras |
@@ -230,8 +230,9 @@ Continuam a numeração dos PRDs anteriores (último: RF-28).
   `notes` com as convenções (caixa a 0 %, JCP líquido, bruto nos demais).
 - **RF-38** Comparação com benchmark e retorno real reaproveitando F9/F9.1
   sobre a série de TWR.
-- **RF-39** Vendas por mês e classe, com resultado realizado — insumo, não
-  imposto (declarado em `notes`).
+- **RF-39** Vendas por mês e classe (§10.1: `acao`, `unit`, `bdr`, `fii`,
+  `fiagro`, `etf`, `direito`, `bonus`, `desconhecida`), com resultado
+  realizado — insumo, não imposto (declarado em `notes`).
 - **RF-40** Portas: CLI, MCP (leitura), HTTP (leitura), `pkg/didi`; CSV
   (`--csv`/`format=csv`) nas respostas tabulares.
 - **RF-41** `didi status` e `get_coverage` ganham um bloco de carteira
@@ -333,10 +334,38 @@ aberta), alocação-alvo e rebalanceamento sugerido (ADR-0001).
 | 4 | Bonificação sem valor atribuído no evento | Custo zero com aviso + movimentação manual de ajuste | Não |
 | 5 | Privacidade: a carteira passa a existir no mesmo arquivo que vai para o MCP e para a API HTTP | `--no-portfolio` no MCP; HTTP já é só loopback; documentar | Não |
 | 6 | Imposto é a próxima pergunta natural ("quanto devo de DARF?") | Fora desta fase; se vier, ADR própria antes de código | — |
-| 7 | **Tabela de classes** (`codbdi` × `especi` → classe) não existe em nenhum documento | Levantar os BDIs e especificações reais da base (`didi search --group-by codbdi`) e fixar a tabela neste PRD antes da F11.3; `desconhecida` para o resto | F11.3 (relatório de vendas), não F11.1 |
+| 7 | **Tabela de classes** (`especi` × `codbdi` → classe) não existia em nenhum documento | Fixada abaixo a partir dos pares reais da base em 08/11/2026; confirmar na F11.3 | F11.3 (relatório de vendas), não F11.1 |
 | 8 | Alíquota de IRRF do JCP muda por lei | Tabela datada no código com teste por data; `notes` cita a vigência usada | Não |
 
 Nenhuma bloqueia o início da F11.1.
+
+### 10.1 Tabela de classes (item 7)
+
+Levantada da base real (4.173 instrumentos do mercado à vista, 2021–2026).
+A especificação (`especi`) traz o **tipo** no primeiro token, seguido de
+sufixos de segmento (`NM`, `N1`, `N2`, `MA`, `MB`) ou de direitos (`ED`,
+`EB`, `ER`, `EA`, `ATZ`), às vezes com espaços à direita e variantes com
+`*` (`DIR*PRE`, `BNS*PRE`). Normalização: `trim`, cortar em `*`, primeiro
+token. O mesmo tipo aparece sob vários BDIs (ON em 02, 07, 08, 10, 58; DRN
+em 02 e 34; DRE em 02 e 36; DR1–3 em 02 e 35), então o BDI **não** define a
+classe — só desdobra `CI`.
+
+| Primeiro token da `especi` | BDIs vistos | Classe |
+| --- | --- | --- |
+| `ON`, `PN`, `PNA`–`PNF` | 02, 07, 08, 10, 58 | `acao` |
+| `UNT` | 02, 08, 35 | `unit` |
+| `DRN`, `DRE`, `DR1`, `DR2`, `DR3` | 02, 34, 35, 36 | `bdr` |
+| `CI` | 12 | `fii` |
+| `CI` | 13 | `fiagro` |
+| `CI` | 14 | `etf` — aviso: ETFs de renda fixa (IMAB11, B5P211…) têm tributação própria e não se distinguem na base |
+| `CI` | 05, 58 | `desconhecida` |
+| `DIR` | 10, 12, 13, 35 | `direito` |
+| `BNS` | 22 | `bonus` |
+| `FIDC`, `FID`, `CPA`, `TPR`, `IBO/`, `SML)` e qualquer outro | 02, 08, 14, 58 | `desconhecida` |
+
+Um ISIN cujas linhas de `instruments` caiam em mais de uma classe é
+`desconhecida` com aviso. A tabela vive em código com teste sobre estes
+pares; novo tipo na fonte cai em `desconhecida` até ser classificado aqui.
 
 ## 11. Decisões que merecem ADR
 

@@ -45,8 +45,9 @@ Fatos que pesam:
    cada aporte antes de registrar a primeira compra.
 4. **Produto.** O valor do Didi é não inventar: ausência ≠ zero, estimado ≠
    registrado. Qualquer número que dependa de informação que a base não tem
-   (total de dividendos recebidos no mês, prejuízos acumulados de anos
-   anteriores, custos não informados) não pode ser apresentado como fato.
+   (dividendos da mesma companhia recebidos por posições fora da base,
+   prejuízos acumulados de anos anteriores, custos não informados) não pode
+   ser apresentado como fato.
 5. **Privacidade.** Até aqui a base continha só dados públicos. A carteira
    é dado pessoal, no mesmo arquivo SQLite que o servidor MCP e a API HTTP
    leem; o assistente passa a poder ver o patrimônio da pessoa.
@@ -108,9 +109,9 @@ Valor creditado: o caixa deve refletir o que cai na conta, então
   pagamento**, lida de uma **tabela datada** no código (15 % até
   31/12/2025; 17,5 % desde 01/01/2026, LC 224/2025) e declarada em `notes`
   com a vigência usada. A alternativa "JCP bruto como os demais" foi
-  rejeitada: subestimaria sistematicamente o erro de caixa em carteiras
-  com ITSA4, BBAS3 e afins, sem ganho de honestidade — a retenção é
-  mecânica e certa.
+  rejeitada: superestimaria sistematicamente o caixa em carteiras com
+  ITSA4, BBAS3 e afins, sem ganho de honestidade — a retenção é mecânica e
+  certa.
 - **Dividendos e rendimentos** entram **brutos**. A retenção da Lei
   15.270/2025 depende de a mesma companhia ter pago mais de R$ 50 mil à
   pessoa no mês somando posições que podem estar fora da base, de uma base
@@ -140,12 +141,16 @@ consumindo `pkg/didi` ou a API HTTP, e assume sozinha as regras do ano.
 
 **Classes de ativo.** O relatório de vendas por classe exige classificar o
 ISIN, e classe errada induz erro fiscal (a isenção por volume vendido só
-vale para ações). A regra é **declarada e fechada**: por `codbdi` e
-`especi` da própria base (lote-padrão com especificação de ação, unit ou
-BDR → `acao`/`unit`/`bdr`; BDI de fundos imobiliários → `fii`; BDI de
-ETF → `etf`), com a tabela em código e documentada no PRD; o que não casar
-é **`desconhecida`**, nunca palpite. A tabela exata é decisão pendente do
-PRD-F11 (§10), a fixar com os BDIs reais da base.
+vale para ações). A regra é **declarada e fechada**, e parte da
+**especificação** (`especi`), não do BDI: na base real o mesmo tipo aparece
+sob vários BDIs (ON em 02, 07, 08, 10 e 58; DRN em 02 e 34; CI em 05, 12,
+13, 14 e 58), e a posição é por ISIN, então a classe tem de ser estável
+entre lote-padrão, fracionário e os demais. O **primeiro token** da
+especificação normalizada (sem espaços à direita, antes de `*`) dá o tipo;
+o BDI só desdobra `CI`. A tabela fica em código e no PRD-F11 §10; o que
+não casar, ou um ISIN que caia em mais de uma classe, é **`desconhecida`**,
+nunca palpite. ETFs de renda fixa têm tributação própria e **não se
+distinguem** na base: a classe `etf` carrega esse aviso.
 
 ### D4 — Visibilidade: carteira exposta ao assistente por default, com desligamento
 
@@ -166,8 +171,9 @@ decisão: uma base, uma revisão, um backup).
 
 ## Consequências
 
-- Positivas: números de carteira conferíveis com corretora e com a
-  declaração de IR (D1); rentabilidade honesta para o uso mínimo e fiel
+- Positivas: números de carteira conferíveis com a corretora e, quando a
+  carteira é o CPF inteiro, com a declaração de IR (D1); rentabilidade
+  honesta para o uso mínimo e fiel
   para o uso completo, sempre declarando qual foi (D2); a fronteira "o
   Didi não inventa" sobrevive à fase mais sensível (D3); a feature funciona
   de saída e a pessoa tem um botão para esconder (D4). Tudo é derivado das
