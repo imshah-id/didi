@@ -54,6 +54,7 @@ Commands:
   signals <ticker>        dated factual conditions: distance from averages/52w extremes, drawdown, yield (no advice)
   compare <ticker>        asset vs benchmark (--benchmark BOVA11|CDI|ticker): returns, excess, beta, correlation
   rates update|coverage   Banco Central reference series (CDI, SELIC, IPCA) for benchmarks
+  real <ticker>           nominal vs IPCA-deflated return over whole months (--from/--to)
   serve                   read-only JSON API on http://127.0.0.1:8777/v1
   latest <ticker>...      last observation per ticker
   coverage [ticker]       what the base holds
@@ -141,6 +142,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return a.cmdCompare(ctx, rest)
 	case "rates":
 		return a.cmdRates(ctx, rest)
+	case "real":
+		return a.cmdReal(ctx, rest)
 	case "serve":
 		return a.cmdServe(ctx, rest)
 	case "latest":

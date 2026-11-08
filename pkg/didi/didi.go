@@ -66,6 +66,8 @@ type (
 	CompareParams  = benchmarks.CompareParams
 	Comparison     = benchmarks.Comparison
 	SeriesCoverage = benchmarks.SeriesCoverage
+	RealParams     = benchmarks.RealParams
+	RealReturn     = benchmarks.RealReturn
 )
 
 // Sentinel errors.
@@ -183,4 +185,10 @@ func (c *Client) Compare(ctx context.Context, p CompareParams) (*Comparison, err
 // RatesCoverage lists the reference series (CDI, SELIC, IPCA) in the base.
 func (c *Client) RatesCoverage(ctx context.Context) ([]SeriesCoverage, error) {
 	return c.bm.Coverage(ctx)
+}
+
+// RealReturn deflates an instrument's nominal return by the IPCA over whole
+// months (clipped to the last published month).
+func (c *Client) RealReturn(ctx context.Context, p RealParams) (*RealReturn, error) {
+	return c.bm.RealReturn(ctx, p)
 }

@@ -65,7 +65,7 @@ func (a *app) cmdRates(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "update":
 		fs := a.flags("rates update")
-		series := fs.String("series", "CDI", "comma-separated: CDI, SELIC, IPCA")
+		series := fs.String("series", "CDI,IPCA", "comma-separated: CDI, SELIC, IPCA")
 		if _, ok := a.parse(fs, args[1:]); !ok {
 			return 2
 		}

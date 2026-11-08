@@ -256,6 +256,26 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, version
 		return nil, out, err
 	})
 
+	addTool(s, &mcp.Tool{
+		Name:        "get_real_return",
+		Title:       "Get inflation-deflated (real) return",
+		Annotations: readOnly,
+		Description: "Nominal and real (IPCA-deflated) total return and CAGR of one ticker over a window: real = (1 + nominal) / (1 + accumulated IPCA) − 1. " +
+			"Inflation is accumulated over WHOLE months, from the month after 'from' through the month of 'to'; when 'to' is in a month whose IPCA is not yet published the window is clipped to the last published month and 'clipped' is true — ALWAYS report the effective 'from'/'to', the months accumulated and the clipping. " +
+			"The nominal leg is the event-adjusted series (mode all) unless source='raw'. Gross, no tax, no reinvestment. If the IPCA series is missing, the user has to run `didi rates update`. " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in realIn) (*mcp.CallToolResult, *benchmarks.RealReturn, error) {
+		p := benchmarks.RealParams{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Source: in.Source}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := bm.RealReturn(ctx, p)
+		return nil, out, err
+	})
+
 	return s
 }
 
@@ -355,6 +375,15 @@ type compareIn struct {
 	From      string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
 	To        string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD."`
 	Source    string `json:"source,omitempty" jsonschema:"Asset leg: 'adjusted' (default) or 'raw'."`
+}
+
+type realIn struct {
+	CodNeg string `json:"codneg" jsonschema:"Ticker, e.g. PETR4."`
+	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI filter; required when the ticker has more than one series."`
+	From   string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
+	To     string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD."`
+	Source string `json:"source,omitempty" jsonschema:"Nominal leg: 'adjusted' (default) or 'raw'."`
 }
 
 // coverageOut extends quote coverage with the events and rates blocks.

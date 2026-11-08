@@ -101,6 +101,7 @@ didi signals PETR4                                 # condições factuais datada
                                                    # drawdown do topo, yield 12 m, próximos pagamentos — sem juízo (ADR-0001)
 didi rates update                                  # CDI (e SELIC/IPCA com --series) do Banco Central, para benchmarks
 didi compare PETR4 --benchmark BOVA11|CDI          # ativo vs benchmark nas datas comuns: retornos, excesso, beta, correlação
+didi real PETR4 --from 2023-01-01                  # retorno nominal vs real (deflacionado pelo IPCA em meses inteiros)
 ```
 
 Benchmarks: **CDI/SELIC** como índice acumulado das taxas diárias do Banco
@@ -113,7 +114,7 @@ Três portas sobre o mesmo núcleo, com os mesmos contratos:
 | Porta | Para quem | Como |
 | --- | --- | --- |
 | MCP (`didi mcp`) | assistentes | 8 tools, inclusive `get_indicators` |
-| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
+| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates,real}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
 | Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})` |
 
 Indicadores são **estatísticas derivadas** (float64, nunca persistidas) sobre a
@@ -150,11 +151,11 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe dez tools somente-leitura:
+O servidor fala stdio e expõe onze tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
 `get_coverage` (com blocos de eventos e séries de referência), `list_imports`,
 `get_corporate_events`, `get_adjusted_history`, `get_indicators`,
-`get_signals` e `compare_with_benchmark`.
+`get_signals`, `compare_with_benchmark` e `get_real_return`.
 
 **Claude Code**
 

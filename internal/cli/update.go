@@ -27,7 +27,7 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	}
 	defer func() {
 		if *withRates {
-			res, err := a.runRatesUpdate(ctx, []string{"CDI"})
+			res, err := a.runRatesUpdate(ctx, []string{"CDI", "IPCA"})
 			if a.json && res != nil {
 				a.emit(res)
 			} else if res != nil {

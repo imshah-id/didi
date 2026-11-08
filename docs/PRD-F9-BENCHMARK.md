@@ -62,5 +62,21 @@ correlação. Mesmas portas: tool MCP `compare_with_benchmark`,
 
 ## 5. Fora do escopo
 
-Retorno real (IPCA) — próxima fase, a tubulação já aceita a série 433;
-alfa de Jensen com taxa livre de risco; carteiras; índices oficiais da B3.
+Alfa de Jensen com taxa livre de risco; carteiras; índices oficiais da B3.
+
+## 6. Retorno real (IPCA) — entregue em 08/11/2026
+
+`didi real TICKER`, `get_real_return`, `GET /v1/real`, `Client.RealReturn`.
+
+| Tema | Default | Por quê |
+| --- | --- | --- |
+| Fórmula | `real = (1 + nominal) / (1 + IPCA acumulado) − 1`; CAGR real por anos civis | Convenção |
+| Meses inteiros | IPCA acumulado do **mês seguinte ao de `from`** até o **mês de `to`**; janela dentro de um único mês tem inflação zero | O IPCA é mensal; nunca interpolar dentro do mês (PRD §6) |
+| Publicação | Se `to` cai num mês ainda não publicado, a janela nominal é **recortada** para o último dia do último mês publicado e `clipped` é declarado | Melhor um período menor e certo |
+| Lacunas | Mês faltando na série entre os extremos → erro, não pulo silencioso | Idem |
+| Série | IPCA (SGS 433) por default; `didi rates update` passa a baixar CDI e IPCA | Tubulação da F9 |
+
+Aceite verificado: janela cortada em 30/09/2026 (IPCA de out/2026 não
+publicado); PETR4 desde 02/01/2023 nominal +329,7 % → real +263,4 % com
+IPCA acumulado de 18,24 % em 44 meses; BOVA11 +79,4 % → +51,7 %; roteiro MCP
+com uma chamada de `get_real_return`, declarando recorte e meses.

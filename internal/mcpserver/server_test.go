@@ -85,7 +85,7 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false,
-		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false}
+		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false, "get_real_return": false}
 	for _, tl := range tools.Tools {
 		if _, ok := want[tl.Name]; !ok {
 			t.Errorf("unexpected tool %s", tl.Name)

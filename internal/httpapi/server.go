@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/signals", s.wrap(s.signals))
 	mux.HandleFunc("GET /v1/compare", s.wrap(s.compare))
 	mux.HandleFunc("GET /v1/rates", s.wrap(s.rates))
+	mux.HandleFunc("GET /v1/real", s.wrap(s.real))
 	return mux
 }
 
@@ -149,6 +150,7 @@ func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 			"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
 			"GET /v1/compare":     "codneg*, tpmerc, codbdi, benchmark=BOVA11|CDI|SELIC|ticker, from, to, source — asset vs benchmark on common dates",
 			"GET /v1/rates":       "coverage of the Banco Central reference series (CDI, SELIC, IPCA)",
+			"GET /v1/real":        "codneg*, tpmerc, codbdi, from, to, source — nominal vs IPCA-deflated return over whole months",
 		},
 		"notes": append(append([]string{}, query.Notes...), analytics.Notes...),
 	})
@@ -317,6 +319,19 @@ func (s *Server) rates(ctx context.Context, _ queryParams) (any, int64, error) {
 		return nil, 0, err
 	}
 	return map[string]any{"revision": rev, "reference_series": cov}, rev, nil
+}
+
+func (s *Server) real(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.bm.RealReturn(ctx, benchmarks.RealParams{CodNeg: q.str("codneg"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"),
+		From: from, To: to, Source: q.str("source"), Series: q.str("series")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
 }
 
 // --- query parsing --------------------------------------------------------------

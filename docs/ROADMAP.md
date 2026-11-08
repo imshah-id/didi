@@ -331,7 +331,13 @@ próprio antes de começar.
 > correlação 0,43) e **vs CDI +60,2 %**. Roteiro MCP ("bateu o Ibovespa e o
 > CDI?"): duas chamadas de `compare_with_benchmark`, tabela com as três
 > séries, ressalvas de proxy e de CDI bruto, sem recomendação.
-> Próximo natural: retorno real com IPCA (a tubulação já aceita a série 433).
+> **Retorno real (IPCA), 08/11/2026:** `didi real`, `get_real_return`,
+> `GET /v1/real`, `Client.RealReturn` — IPCA acumulado em meses inteiros,
+> janela recortada ao último mês publicado (declarado), lacuna na série é
+> erro. IPCA 2021-01 → 2026-09 (69 meses) na base; `rates update` baixa CDI
+> e IPCA. PETR4 desde 2023: nominal +329,7 % → **real +263,4 %** (IPCA
+> +18,2 % em 44 meses); BOVA11 +79,4 % → +51,7 %. Roteiro MCP: uma chamada,
+> recorte e meses declarados. 76 testes. Binário 0.7.0.
 
 ### Não planejado
 
