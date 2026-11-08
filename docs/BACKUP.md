@@ -5,11 +5,17 @@ Tudo que o Didi precisa está em um único diretório de dados — por padrão
 
 ```
 ~/.didi/
-  didi.db          base SQLite (observações, instrumentos, cargas, conflitos, revisão)
+  didi.db          base SQLite (observações, instrumentos, cargas, conflitos, eventos, séries de referência, carteira, revisão)
   didi.db-wal      journal WAL (pode existir enquanto/depois de um processo rodar)
   didi.db-shm      memória compartilhada do WAL
-  originals/       cópia de cada arquivo COTAHIST importado, prefixada pelo SHA-256
+  originals/       cópia de cada arquivo importado, prefixada pelo SHA-256 (COTAHIST; cvm/, bcb/, manual/, portfolio/)
 ```
+
+**Dado pessoal na cópia.** Desde a Fase 11 a base contém a carteira
+(movimentações que você registrou: tabelas `portfolios`, `movements`,
+`movement_changes`, e os CSVs em `originals/portfolio/`). A cópia leva tudo,
+por decisão ([ADR-0002](adr/0002-carteira-custo-caixa-imposto.md) D4: uma
+base, uma revisão, um backup). Guarde-a como guardaria um extrato.
 
 ## Fazer a cópia
 

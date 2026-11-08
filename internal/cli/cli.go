@@ -52,6 +52,7 @@ Commands:
   query <ticker>          daily series (raw); --adjusted for the event-adjusted series
   adjusted <ticker>       event-adjusted daily series (same as query --adjusted)
   events <subcommand>     corporate events: update, list, detect, confirm, add... (didi events -h)
+  portfolio <subcommand>  your movements; positions, average cost, cash derived (didi portfolio -h)
   indicators <ticker>     return, CAGR, volatility, drawdown, moving averages (adjusted by default)
   signals <ticker>        dated factual conditions: distance from averages/52w extremes, drawdown, yield (no advice)
   compare <ticker>        asset vs benchmark (--benchmark BOVA11|CDI|ticker): returns, excess, beta, correlation
@@ -140,6 +141,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return a.cmdAdjusted(ctx, rest)
 	case "events":
 		return a.cmdEvents(ctx, rest)
+	case "portfolio":
+		return a.cmdPortfolio(ctx, rest)
 	case "indicators":
 		return a.cmdIndicators(ctx, rest)
 	case "signals":

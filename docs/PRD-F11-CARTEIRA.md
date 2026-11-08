@@ -303,6 +303,41 @@ processo precisa registrar movimentações).
 
 F11.1 é o tracer bullet; nada da F11.2 precisa ser decidido para começá-la.
 
+### 7.1 F11.1 — entregue em 08/11/2026
+
+Decisões tomadas na implementação, dentro dos defaults:
+
+- **Validação pelo livro inteiro.** Toda escrita (add, import, cancel)
+  replica o livro dentro da própria transação, do início até a última
+  movimentação; uma venda retroativa que deixe uma venda posterior acima da
+  posição é rejeitada, e cancelar uma compra que sustentava uma venda (ou
+  uma venda de fração cujo evento deixaria de gerar fração) é recusado com
+  a causa.
+- **Retirada acima do caixa é erro**, não aporte implícito: o implícito
+  existe para cobrir compras, não saques.
+- **Custo da fração.** Na data ex, a parte fracionária leva sua fatia do
+  custo (`custo × fração ÷ quantidade nova`) para a pendência; a posição
+  inteira fica com o resto; `venda_fracao` realiza `valor − custo da
+  fração`.
+- **Duplicatas no CSV** são comparadas só com movimentações **de fora do
+  arquivo** (mesma carteira, data, tipo, ISIN, quantidade, preço, valor);
+  duas linhas iguais no mesmo arquivo são dois preenchimentos da mesma
+  ordem e entram ambas.
+- **Sufixo F.** Um ticker do mercado fracionário (`PETR4F`) que não exista
+  na base (só o lote-padrão é persistido) resolve para o ISIN de `PETR4`.
+- **Data de referência** default de `positions`/`statement`: última
+  observação da base.
+- **Proventos sem data de pagamento** (parte dos formulários da CVM) são
+  creditados na data ex, com a descrição dizendo isso.
+- A estimativa de proventos herda a qualidade da base de eventos: pares
+  quase-duplicados ainda `confirmado` (ex.: PETR4 #3564/#3738, #3903/#3950
+  com valores 0,1 % diferentes) contam duas vezes até serem resolvidos em
+  `didi events dedup`/`cancel`.
+
+Fora da F11.1, por ordem: tools MCP e rotas HTTP (F11.2), `--no-portfolio`
+(F11.2, junto com as tools), bloco em `status`/`get_coverage` (F11.2),
+`--cash-mode none` (F11.2), tabela de classes e extrato B3 (F11.3).
+
 ## 8. Aceite
 
 | Cenário | Verificável |

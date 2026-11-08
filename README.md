@@ -98,6 +98,33 @@ Proventos), desde out/2022. Eventos sobre ações não têm fonte estruturada:
 vêm do detector + confirmação manual. Detalhes e fatos aprendidos em
 [docs/PRD-F6-EVENTOS.md](docs/PRD-F6-EVENTOS.md).
 
+### Carteira (F11.1)
+
+```sh
+didi portfolio add compra PETR4 100 @ 36.50 --date 2024-03-05 --fees 4.90 [--account XP]
+didi portfolio add venda  PETR4  50 @ 40.10 --date 2024-09-12
+didi portfolio add aporte 5000 --date 2024-03-01            # fluxo explícito (opcional; sem ele o caixa é implícito)
+didi portfolio add venda_fracao MGLU3 --event 2675 --value 4.20 --date 2024-06-10
+didi portfolio import movimentos.csv [--reason "extrato"]   # date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
+didi portfolio positions [--at 2024-12-30]                  # quantidade, preço médio, custo, último fechamento, valor, resultado, proventos, frações
+didi portfolio statement --from 2024-01-01                  # movimentações, eventos aplicados, proventos estimados e fluxos, com o caixa corrente
+didi portfolio cancel 17 --reason "lançado em dobro"        # nada é apagado
+didi portfolio create filhos --desc "..."; didi portfolio list   # várias carteiras; "principal" é implícita
+```
+
+As movimentações que você registra são os únicos fatos; posição, preço
+médio, caixa e resultados são **derivados a cada consulta** a partir dos
+preços e dos eventos **confirmados** da base (desdobramento, grupamento e
+bonificação aplicados na data ex, com fração pendente até a venda em
+leilão; proventos estimados × posição na data-com, JCP líquido do IRRF da
+data de pagamento). O caixa é **implícito**: compra sem saldo gera um
+aporte implícito declarado. Toda escrita replica o livro inteiro: venda
+acima da posição, em qualquer data, é rejeitada e nada entra. Custos nunca
+são estimados; o preço médio é o da carteira, não o fiscal, a menos que a
+carteira seja o CPF inteiro. O Didi **não apura imposto**. Decisões em
+[docs/adr/0002-carteira-custo-caixa-imposto.md](docs/adr/0002-carteira-custo-caixa-imposto.md);
+PRD em [docs/PRD-F11-CARTEIRA.md](docs/PRD-F11-CARTEIRA.md).
+
 ### Indicadores e integração (F7)
 
 ```sh

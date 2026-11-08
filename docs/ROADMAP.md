@@ -380,7 +380,22 @@ próprio antes de começar.
 
 - PRD: [PRD-F11-CARTEIRA.md](PRD-F11-CARTEIRA.md) (rascunho para revisão, 08/11/2026).
 
-> **Estado (08/11/2026): definida, não iniciada.** Livro de movimentações
+> **Estado (08/11/2026): F11.1 implementada** — schema v4 (`portfolios`,
+> `movements`, `movement_changes`), pacote `internal/portfolio`, CLI `didi
+> portfolio create|list|add|cancel|import|movements|positions|statement`.
+> Livro replicado dentro da transação de cada escrita: venda acima da
+> posição (em qualquer data), fração inexistente ou retirada acima do caixa
+> rejeitam a escrita e nada entra; cancelar o que quebraria o livro é
+> recusado. Eventos confirmados sobre ações aplicados na data ex com fração
+> pendente; proventos estimados (JCP líquido por tabela datada) creditados
+> na data de pagamento; caixa implícito com fluxos declarados; valorização
+> pelo último fechamento com `stale_days`. CSV do Didi (`,`/`;`, BOM,
+> dd/mm/aaaa, `R$ 1.234,56`), idempotente, atômico, preservado em
+> `originals/portfolio/`. 83 testes. Binário 0.10.0. Validado numa cópia da
+> base real com PETR4 e MGLU3 (grupamento 10:1 → fração 0,5; bonificação 5 %
+> sem valor atribuído → aviso). F11.2 e F11.3 pendentes.
+
+> **Definição (08/11/2026).** Livro de movimentações
 > registradas pela pessoa (compra, venda, subscrição, transferência,
 > aporte/retirada, provento recebido, venda de frações; CLI e CSV, depois
 > extrato da Área do Investidor da B3), com posição, preço médio, caixa e

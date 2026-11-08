@@ -1,6 +1,6 @@
 # ADR-0002 — Carteira: custo médio, caixa implícito, imposto fora, visibilidade ao assistente
 
-**Status:** aceita (08/11/2026), após quatro rodadas de revisão; decorrência (c) aplicada no mesmo dia, (a), (b), (d), (e) e (f) ficam para as fatias F11.1–F11.3  
+**Status:** aceita (08/11/2026), após quatro rodadas de revisão; decorrências (a), (c) e (e) aplicadas no mesmo dia (F11.1), (b) e (d) na F11.2, (f) na F11.3  
 **Decisores:** Paulo Bortolotti  
 **Contexto técnico:** Didi v0.9.0 — base de cotações, eventos corporativos
 confirmados com série ajustada, indicadores, sinais descritivos, benchmark
