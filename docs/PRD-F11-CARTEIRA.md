@@ -327,12 +327,15 @@ Nenhuma bloqueia o início da F11.1.
 
 ## 11. Decisões que merecem ADR
 
-1. **Custo médio, caixa implícito e imposto fora do cálculo** (ADR-0002,
-   proposta): são as três escolhas que, revertidas depois, invalidam
-   números já mostrados à pessoa. Registrar contexto, alternativas (lotes;
-   sem caixa; calcular IR) e consequências antes da F11.1.
-2. **Carteira visível ao assistente por default** (pode ficar como seção da
-   ADR-0002): é uma decisão de privacidade, não técnica.
+1. **Custo médio, caixa implícito e imposto fora do cálculo**: são as três
+   escolhas que, revertidas depois, invalidam números já mostrados à
+   pessoa. Registrar contexto, alternativas (lotes; sem caixa; calcular IR)
+   e consequências antes da F11.1.
+2. **Carteira visível ao assistente por default**: é uma decisão de
+   privacidade, não técnica.
+
+Ambas estão em [ADR-0002](adr/0002-carteira-custo-caixa-imposto.md)
+(proposta, 08/11/2026), decisões D1–D4.
 
 ## 12. Glossário
 

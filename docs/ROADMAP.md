@@ -391,8 +391,10 @@ próprio antes de começar.
 > venda em leilão, imposto **fora do cálculo** (só insumos), tools MCP de
 > leitura ligadas com `--no-portfolio` para esconder. Três fatias: F11.1
 > livro e posição (schema v4), F11.2 rentabilidade e portas, F11.3 extrato
-> B3 e vendas por mês. Antes da F11.1: ADR-0002 (custo médio, caixa
-> implícito, imposto fora).
+> B3 e vendas por mês. Antes da F11.1:
+> [ADR-0002](adr/0002-carteira-custo-caixa-imposto.md) (custo médio, caixa
+> implícito, imposto fora, visibilidade ao assistente) — proposta escrita
+> em 08/11/2026, aguarda aceite.
 
 ### Não planejado
 
