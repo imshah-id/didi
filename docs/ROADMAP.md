@@ -348,6 +348,22 @@ próprio antes de começar.
 > CRLF — abre no Excel/Sheets em português sem assistente. Valores mantêm o
 > texto decimal exato do núcleo; datas ISO. Binário 0.8.0.
 
+### Fase 6.1 — FIIs: estudo de fonte (UC-15)
+
+- Estudo: [FII-RENDIMENTOS.md](FII-RENDIMENTOS.md) (08/11/2026).
+
+> **Decisão proposta: não estender a F6 aos FIIs agora.** O informe mensal
+> da CVM (único conjunto aberto com granularidade mensal) tem ISIN e cobre
+> 2021+, mas não traz rendimento por cota: `Rendimentos_Distribuir` é saldo
+> de passivo (zero/negativo em 44 % dos fundo-meses) e `Dividend_Yield_Mes`
+> é sobre o valor patrimonial; as derivações concordam em 6 % dos casos. O
+> Informe de Rendimentos (com datas e valor por cota) está no Fundos.NET,
+> operado pela B3 e fora dos dados abertos — tratado como vedado para
+> programa. Caminho recomendado: **F6.2, rendimentos manuais por CSV**
+> (`events import-csv`), que também cobre a lacuna jan/2021–set/2022 das
+> companhias; gatilho de revisão: o informe de rendimentos aparecer no
+> Portal de Dados Abertos.
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,

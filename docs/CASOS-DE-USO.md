@@ -213,8 +213,13 @@ rodando diariamente, é uma camada fina.
 
 ### UC-15 ◐ — FIIs
 
-666 séries na base, zero eventos: rendimentos de FII vêm do Fundos.NET
-(`fii-doc-inf_mensal`), não do IPE. Estudo curto antes de uma F6.1.
+666 séries na base, zero eventos. **Estudo feito em 08/11/2026**
+([FII-RENDIMENTOS.md](FII-RENDIMENTOS.md)): o informe mensal da CVM tem o
+ISIN mas não o rendimento por cota (derivações concordam em 6 % dos
+fundo-meses); o dado certo está no Fundos.NET, fora dos dados abertos e em
+domínio da B3. Decisão proposta: não estender a F6 aos FIIs; entregar
+rendimentos **manuais por CSV** (F6.2) e revisitar quando a CVM abrir o
+Informe de Rendimentos.
 
 ### UC-16 ◐ — Troca de ticker / reorganização societária
 
