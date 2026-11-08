@@ -233,12 +233,17 @@ próprio antes de começar.
 > - CLI `didi events …`, `didi adjusted`, `update --events`; MCP
 >   `get_corporate_events`, `get_adjusted_history`, bloco de eventos em
 >   `get_coverage`. 61 testes.
-> - Carga real: índices 2025 e 2026 → 1.467 documentos, 1.458 importados,
->   5 pendentes (4 valores fora do padrão + 1 anexo livre), 4 indisponíveis;
->   2.346 eventos, dos quais **431 duplicatas entre protocolos** canceladas
->   pelo `events dedup` (achado da carga real: companhias refazem o
->   formulário a cada mudança de cronograma). 1.915 confirmados, 169
->   órfãos (debêntures/BDRs/units). Índices 2022–2024 em carga.
+> - Carga real completa, índices **2022–2026**: 3.451 documentos listados,
+>   3.280 importados, 163 pendentes (112 stubs de 2 KB servidos pela CVM,
+>   51 com validação falhando legitimamente), 4 indisponíveis, 4 repetidos.
+>   **≈4.250 eventos confirmados** (proventos em dinheiro desde out/2022,
+>   com data-com de 2019 a 2028) + 4 eventos sobre ações manuais; 507
+>   cancelados (431 duplicatas exatas entre protocolos + 76 quase-duplicatas
+>   com valor corrigido na 11ª casa, resolvidas mantendo a reapresentação
+>   mais recente); 458 órfãos (debêntures/BDRs/units sem cotação na base).
+>   799 MB de PDFs preservados. Achados que mudaram o código: duplicatas
+>   entre protocolos, datas americanas com hora até início de 2023, valores
+>   sem separador de milhar, stubs de 2 KB — ver PRD-F6 §8.1.
 > - Detector nos ativos de referência: MGLU3 10:1 (27/05/2024), WEGE3 1:2
 >   (28/04/2021), BBAS3 1:2 (16/04/2024) — todos reais; PETR4, VALE3, ITSA4
 >   sem falsos positivos. A bonificação de 5 % de MGLU3 (30/12/2025) fica
@@ -247,11 +252,14 @@ próprio antes de começar.
 >   bruto (+97,9 %) de ajustado (+141 %), listou os 19 eventos usados e
 >   apontou as lacunas (índices 2023–2024 ainda não carregados, par
 >   quase-duplicado 1202/1628) — exatamente o comportamento pedido.
+> - Feito pelo usuário em 08/11/2026: as 3 propostas do detector confirmadas
+>   (MGLU3 10:1, WEGE3 1:2, BBAS3 1:2), bonificação 5 % de MGLU3
+>   (30/12/2025) cadastrada à mão, 76 pares quase-duplicados resolvidos.
 > - **Pendências:** RF-20 (FRE como propostas) adiada — exige o FCA para
->   ligar CNPJ a ISIN; revisão manual dos 11 pares quase-duplicados que
->   `events dedup` lista; confirmar as 3 propostas do detector na base real;
->   regra de "conflito" do PRD §6 (mesmo ISIN e data-com, valor diferente)
->   **não vale**: um anúncio traz vários proventos com a mesma data-com.
+>   ligar CNPJ a ISIN; regra de "conflito" do PRD §6 (mesmo ISIN e data-com,
+>   valor diferente) **não vale** e deve ser reescrita: um anúncio traz
+>   vários proventos com a mesma data-com; 112 stubs da CVM só serão
+>   resolvidos se a fonte publicar o documento completo.
 
 ### Fase 7 — Integração com a plataforma
 
