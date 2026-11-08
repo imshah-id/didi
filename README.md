@@ -82,6 +82,7 @@ didi events pending                # documentos que o parser não leu (ficam pen
 didi events detect MGLU3           # propõe desdobramento/grupamento/bonificação a partir de saltos de preço
 didi events confirm 12 --reason "AGE de 2024-05-24 aprovou grupamento 10:1" [--factor 1/10]
 didi events add --isin BRPETRACNPR6 --type dividendo --com 2024-06-28 --value 0.5 --reason "..."
+didi events import-csv rendimentos.csv --reason "Fundos.NET, consulta manual"   # colunas: isin|codneg,type,com_date,[ex_date],[payment_date],value|factor,[note]
 didi events coverage               # o que a base de eventos tem, por fonte/tipo/status, e lacunas conhecidas
 didi adjusted PETR4 --from 2024-01-01 [--mode stock] [--strict]   # série ajustada (ou: didi query PETR4 --adjusted)
 ```

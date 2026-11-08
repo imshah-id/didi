@@ -35,6 +35,7 @@ Usage: didi events <subcommand> [flags]
   cancel ID --reason R
   coverage                                               what the events base holds
   dedup                                                  cancel exact duplicates across filings; list near-duplicates for review
+  import-csv FILE --reason R                             confirmed manual events from a CSV (FII rendimentos, gaps the sources lack)
 
 Adjusted series: didi adjusted TICKER [--from D] [--to D] [--mode all|stock] [--strict] [--all]
 `
@@ -77,6 +78,24 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		return a.eventsCancel(ctx, ev, rest)
 	case "coverage":
 		return a.eventsCoverage(ctx, ev)
+	case "import-csv":
+		fs := a.flags("events import-csv")
+		reason := fs.String("reason", "", "where the numbers come from (required)")
+		pos, ok := a.parse(fs, rest)
+		if !ok || len(pos) != 1 {
+			fmt.Fprintln(a.stderr, "usage: didi events import-csv FILE.csv --reason \"...\"\n  columns: isin|codneg, type, com_date, [ex_date], [payment_date], [approval_date], value|factor, [note]")
+			return 2
+		}
+		res, err := ev.ImportCSV(ctx, pos[0], *reason)
+		if err != nil {
+			return a.fail(err)
+		}
+		if a.json {
+			a.emit(res)
+			return 0
+		}
+		fmt.Fprintf(a.stdout, "%s %s: %d line(s) · %d event(s) created · %d duplicate(s) · base revision %d\n", res.Status, res.FileName, res.Lines, res.Created, res.Duplicates, res.Revision)
+		return 0
 	case "dedup":
 		res, err := ev.Dedup(ctx)
 		if err != nil {

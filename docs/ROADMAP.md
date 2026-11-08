@@ -364,6 +364,18 @@ próprio antes de começar.
 > companhias; gatilho de revisão: o informe de rendimentos aparecer no
 > Portal de Dados Abertos.
 
+### Fase 6.2 — Rendimentos manuais por CSV
+
+> **Estado (08/11/2026): implementada.** `didi events import-csv FILE
+> --reason R`: colunas `isin|codneg, type, com_date, [ex_date],
+> [payment_date], [approval_date], value|factor, [note]`; dialetos `,`/`;`,
+> BOM, datas ISO ou dd/mm/aaaa, vírgula decimal; ticker resolvido ao ISIN
+> único da base (erro se ambíguo); mesma validação de `events add`; dedup
+> por (ISIN, data-com, valor); eventos `confirmado` de origem `manual` com
+> motivo + nota da linha e trilha de auditoria; arquivo preservado em
+> `originals/manual/`, idempotente por SHA-256, atômico (uma linha inválida
+> rejeita o arquivo). 80 testes. Binário 0.9.0.
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,

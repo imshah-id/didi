@@ -1,6 +1,6 @@
 # Rendimentos de FIIs — estudo de fonte (UC-15)
 
-**Data:** 08/11/2026 · **Status:** concluído, com decisão proposta  
+**Data:** 08/11/2026 · **Status:** concluído; decisão aceita e alternativa D entregue no mesmo dia (`didi events import-csv`, F6.2)  
 **Pergunta:** existe fonte estruturada, gratuita e permitida para o
 rendimento por cota dos 666 FIIs da base, com data-base, de modo a estender
 a Fase 6 (eventos + série ajustada) aos fundos imobiliários?
