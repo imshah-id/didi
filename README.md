@@ -90,6 +90,29 @@ Proventos), desde out/2022. Eventos sobre ações não têm fonte estruturada:
 vêm do detector + confirmação manual. Detalhes e fatos aprendidos em
 [docs/PRD-F6-EVENTOS.md](docs/PRD-F6-EVENTOS.md).
 
+### Indicadores e integração (F7)
+
+```sh
+didi indicators PETR4 --from 2023-01-01            # retorno total, CAGR, volatilidade, drawdown, máx/mín, melhor/pior dia
+didi indicators PETR4 --source raw                 # sobre a série bruta (default: ajustada, modo all)
+didi indicators PETR4 --rolling --windows 21,50    # linhas diárias com SMA/EMA, vol móvel, drawdown
+didi serve                                         # API JSON somente leitura em http://127.0.0.1:8777/v1
+```
+
+Três portas sobre o mesmo núcleo, com os mesmos contratos:
+
+| Porta | Para quem | Como |
+| --- | --- | --- |
+| MCP (`didi mcp`) | assistentes | 8 tools, inclusive `get_indicators` |
+| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
+| Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})` |
+
+Indicadores são **estatísticas derivadas** (float64, nunca persistidas) sobre a
+série escolhida; a resposta declara `source`, `covered` (recorte efetivamente
+usado), `events_used` e `revision`. Com `source=adjusted` e `mode=all`, o
+retorno total aproxima preço + proventos brutos sem reinvestimento — não é
+retorno total líquido. PRD em [docs/PRD-F7-INTEGRACAO.md](docs/PRD-F7-INTEGRACAO.md).
+
 ### Particularidades da fonte já tratadas
 
 - `TOTREG` do trailer: nos anuais 2025+ conta só registros `01`; nos anuais
@@ -113,10 +136,10 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe sete tools somente-leitura:
+O servidor fala stdio e expõe oito tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
 `get_coverage` (com bloco de eventos), `list_imports`,
-`get_corporate_events` e `get_adjusted_history`.
+`get_corporate_events`, `get_adjusted_history` e `get_indicators`.
 
 **Claude Code**
 

@@ -81,4 +81,22 @@ func TestEventsToolsThroughMCP(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Errorf("bad mode: err=%v isError=%v", err, res != nil && res.IsError)
 	}
+
+	// Indicators in one call: adjusted by default, flat series → 0 return
+	// after the dividend adjustment except the factor step.
+	out = call(t, cs, "get_indicators", map[string]any{"codneg": "PETR4", "windows": []int{2}, "rolling": true})
+	if out["source"] != "adjusted" || out["events_used"].(float64) != 1 || out["clipped"] != false {
+		t.Errorf("indicators meta = %v", out)
+	}
+	sum := out["summary"].(map[string]any)
+	if sum["observations"].(float64) != 3 || sum["first_close"].(float64) != 98 || sum["last_close"].(float64) != 100 {
+		t.Errorf("indicators summary = %v", sum)
+	}
+	if rows := out["rolling"].([]any); len(rows) != 3 || rows[1].(map[string]any)["averages"] == nil {
+		t.Errorf("rolling = %v", out["rolling"])
+	}
+	res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_indicators", Arguments: map[string]any{"codneg": "PETR4", "source": "weird"}})
+	if err != nil || !res.IsError {
+		t.Errorf("bad source: err=%v", err)
+	}
 }

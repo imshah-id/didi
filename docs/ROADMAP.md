@@ -266,6 +266,28 @@ próprio antes de começar.
 - API Go (interface do núcleo) estável e versionada; eventualmente HTTP/gRPC local.
 - Indicadores derivados (retornos, médias móveis, volatilidade) como camada sobre o núcleo.
 - Avaliar DuckDB/Parquet para analítica se o SQLite virar gargalo.
+- PRD da fase: [PRD-F7-INTEGRACAO.md](PRD-F7-INTEGRACAO.md) (08/11/2026).
+
+> **Estado (08/11/2026): implementada.**
+>
+> - `internal/indicators` (puro: retorno total, CAGR, volatilidade anualizada,
+>   drawdown máximo com datas, máx/mín, melhor/pior dia; móveis SMA/EMA, vol
+>   móvel, drawdown corrente) e `internal/analytics` (escolhe série ajustada
+>   ou bruta, recorta ao trecho ajustável, exige instrumento único).
+> - Três portas sobre o mesmo núcleo: tool MCP `get_indicators`; API HTTP
+>   `didi serve` (`/v1/...`, só loopback, `X-Didi-Revision`, erros tipados);
+>   pacote Go `pkg/didi` (fachada com tipos reexportados). CLI
+>   `didi indicators`. 69 testes. Binário 0.4.0.
+> - Base real: PETR4 2023-01-02 → 2026-11-06, 49 eventos: **bruto +97,9 %
+>   (CAGR 19,4 %) vs ajustado +296,8 % (CAGR 43,1 %)**, vol 28,5 %, drawdown
+>   máximo −24,0 %.
+> - Roteiro MCP ("quanto rendeu PETR4 desde 2023, e com que risco?"): o
+>   assistente usou `get_indicators` duas vezes (ajustado e bruto), montou a
+>   tabela com as duas fontes, declarou período coberto, revisão e eventos,
+>   avisou que não é retorno líquido e checou se faltavam eventos recentes.
+>   Uma chamada por série em vez de baixar 961 linhas.
+> - DuckDB/Parquet: não necessário (consultas em ~10 ms); permanece como
+>   opção futura. gRPC e autenticação fora do escopo (PRD-F7 §5).
 
 ### Não planejado
 

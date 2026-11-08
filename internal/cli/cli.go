@@ -50,6 +50,8 @@ Commands:
   query <ticker>          daily series (raw); --adjusted for the event-adjusted series
   adjusted <ticker>       event-adjusted daily series (same as query --adjusted)
   events <subcommand>     corporate events: update, list, detect, confirm, add... (didi events -h)
+  indicators <ticker>     return, CAGR, volatility, drawdown, moving averages (adjusted by default)
+  serve                   read-only JSON API on http://127.0.0.1:8777/v1
   latest <ticker>...      last observation per ticker
   coverage [ticker]       what the base holds
   backup <dir>            consistent copy of the database and original files
@@ -128,6 +130,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return a.cmdAdjusted(ctx, rest)
 	case "events":
 		return a.cmdEvents(ctx, rest)
+	case "indicators":
+		return a.cmdIndicators(ctx, rest)
+	case "serve":
+		return a.cmdServe(ctx, rest)
 	case "latest":
 		return a.cmdLatest(ctx, rest)
 	case "coverage":

@@ -1,0 +1,321 @@
+// Package httpapi exposes the read side of Didi as a local JSON API (PRD-F7
+// RF-23): the same operations as the MCP tools, for consumers in another
+// process or language. Loopback only by default, no authentication, no
+// writes.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/phbpx/didi/internal/analytics"
+	"github.com/phbpx/didi/internal/events"
+	"github.com/phbpx/didi/internal/indicators"
+	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/types/civil"
+)
+
+// DefaultAddr is where `didi serve` listens.
+const DefaultAddr = "127.0.0.1:8777"
+
+// Server holds the services.
+type Server struct {
+	qs      *query.Service
+	ev      *events.Service
+	an      *analytics.Service
+	version string
+}
+
+// New builds the handler set.
+func New(qs *query.Service, ev *events.Service, version string) *Server {
+	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), version: version}
+}
+
+// ErrNotLoopback is returned by Listen for non-local addresses without allowRemote.
+var ErrNotLoopback = errors.New("httpapi: address is not loopback; pass --allow-remote to expose the API beyond this machine")
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1", s.index)
+	mux.HandleFunc("GET /v1/status", s.wrap(s.status))
+	mux.HandleFunc("GET /v1/instruments", s.wrap(s.instruments))
+	mux.HandleFunc("GET /v1/history", s.wrap(s.history))
+	mux.HandleFunc("GET /v1/adjusted", s.wrap(s.adjusted))
+	mux.HandleFunc("GET /v1/latest", s.wrap(s.latest))
+	mux.HandleFunc("GET /v1/coverage", s.wrap(s.coverage))
+	mux.HandleFunc("GET /v1/events", s.wrap(s.eventsList))
+	mux.HandleFunc("GET /v1/imports", s.wrap(s.imports))
+	mux.HandleFunc("GET /v1/indicators", s.wrap(s.indicators))
+	return mux
+}
+
+// ListenAndServe serves until ctx is cancelled.
+func (s *Server) ListenAndServe(ctx context.Context, addr string, allowRemote bool) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("httpapi: bad address %q: %w", addr, err)
+	}
+	if !allowRemote {
+		ip := net.ParseIP(host)
+		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return ErrNotLoopback
+		}
+	}
+	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	select {
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdown)
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+type apiError struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+type handler func(ctx context.Context, q queryParams) (any, int64, error)
+
+// wrap handles JSON encoding, the revision header and error mapping.
+func (s *Server) wrap(h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, rev, err := h(r.Context(), queryParams{r.URL.Query()})
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("X-Didi-Version", s.version)
+		if rev > 0 {
+			w.Header().Set("X-Didi-Revision", strconv.FormatInt(rev, 10))
+		}
+		if err != nil {
+			status, code := http.StatusBadRequest, "bad_request"
+			switch {
+			case errors.Is(err, query.ErrRevisionChanged):
+				status, code = http.StatusConflict, "revision_changed"
+			case errors.Is(err, query.ErrBadCursor):
+				code = "bad_cursor"
+			case errors.Is(err, analytics.ErrAmbiguous):
+				code = "ambiguous_instrument"
+			case errors.Is(err, analytics.ErrNoData):
+				status, code = http.StatusNotFound, "no_data"
+			case errors.Is(err, events.ErrUnadjustable):
+				status, code = http.StatusUnprocessableEntity, "unadjustable"
+			case strings.Contains(err.Error(), "not in the base"):
+				status, code = http.StatusNotFound, "unknown_instrument"
+			}
+			w.WriteHeader(status)
+			json.NewEncoder(w).Encode(apiError{Error: err.Error(), Code: code})
+			return
+		}
+		json.NewEncoder(w).Encode(out)
+	}
+}
+
+func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(map[string]any{
+		"service": "didi", "version": s.version, "read_only": true,
+		"routes": map[string]string{
+			"GET /v1/status":      "revision, coverage, freshness",
+			"GET /v1/instruments": "text, tpmerc, codbdi, limit, cursor, group_by",
+			"GET /v1/history":     "codneg*, tpmerc, codbdi, from, to, limit, cursor — raw daily series",
+			"GET /v1/adjusted":    "codneg*, tpmerc, codbdi, from, to, mode=all|stock, strict, limit, cursor — event-adjusted series",
+			"GET /v1/latest":      "codnegs* (comma-separated), tpmerc, codbdi",
+			"GET /v1/coverage":    "codneg, tpmerc, codbdi, granularity=year|month — quotes and events coverage",
+			"GET /v1/events":      "codneg|isin*, from, to, types, statuses, limit, after_id",
+			"GET /v1/imports":     "status, limit, before_id",
+			"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
+		},
+		"notes": append(append([]string{}, query.Notes...), analytics.Notes...),
+	})
+}
+
+// --- handlers ---------------------------------------------------------------
+
+func (s *Server) status(ctx context.Context, _ queryParams) (any, int64, error) {
+	st, err := s.qs.Status(ctx, civil.Today())
+	if err != nil {
+		return nil, 0, err
+	}
+	return st, st.Revision, nil
+}
+
+func (s *Server) instruments(ctx context.Context, q queryParams) (any, int64, error) {
+	out, err := s.qs.SearchInstruments(ctx, query.SearchParams{Text: q.str("text"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"),
+		Limit: q.int("limit"), Cursor: q.str("cursor"), GroupBy: q.str("group_by")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) history(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.qs.History(ctx, query.HistoryParams{InstrumentFilter: q.filter(), From: from, To: to, Limit: q.int("limit"), Cursor: q.str("cursor")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) adjusted(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.ev.Adjusted(ctx, s.qs, events.AdjustParams{CodNeg: q.str("codneg"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"),
+		From: from, To: to, Mode: q.str("mode"), Strict: q.bool("strict"), Limit: q.int("limit"), Cursor: q.str("cursor")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) latest(ctx context.Context, q queryParams) (any, int64, error) {
+	codnegs := q.list("codnegs")
+	if len(codnegs) == 0 {
+		return nil, 0, errors.New("codnegs is required")
+	}
+	out, err := s.qs.Latest(ctx, codnegs, query.InstrumentFilter{TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+type coverageOut struct {
+	query.CoverageResult
+	Events *events.Coverage `json:"events,omitempty"`
+}
+
+func (s *Server) coverage(ctx context.Context, q queryParams) (any, int64, error) {
+	out, err := s.qs.Coverage(ctx, query.CoverageParams{InstrumentFilter: q.filter(), Granularity: query.Granularity(q.str("granularity"))})
+	if err != nil {
+		return nil, 0, err
+	}
+	evc, err := s.ev.EventsCoverage(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return coverageOut{CoverageResult: *out, Events: evc}, out.Revision, nil
+}
+
+func (s *Server) eventsList(ctx context.Context, q queryParams) (any, int64, error) {
+	if q.str("codneg") == "" && q.str("isin") == "" {
+		return nil, 0, errors.New("codneg or isin is required")
+	}
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.ev.List(ctx, events.ListParams{CodNeg: q.str("codneg"), ISIN: q.str("isin"), From: from, To: to,
+		Types: q.list("types"), Statuses: q.list("statuses"), Limit: q.int("limit"), AfterID: int64(q.int("after_id"))})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) imports(ctx context.Context, q queryParams) (any, int64, error) {
+	out, err := s.qs.ListImports(ctx, query.ImportsParams{Status: q.str("status"), Limit: q.int("limit"), BeforeID: int64(q.int("before_id"))})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) indicators(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	p := analytics.Params{CodNeg: q.str("codneg"), TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"), From: from, To: to,
+		Source: q.str("source"), Mode: q.str("mode"), Rolling: q.bool("rolling"),
+		Params: indicators.Params{VolWindow: q.int("vol_window")}}
+	for _, w := range q.list("windows") {
+		n, err := strconv.Atoi(w)
+		if err != nil || n <= 0 {
+			return nil, 0, fmt.Errorf("windows: %q is not a positive integer", w)
+		}
+		p.Windows = append(p.Windows, n)
+	}
+	out, err := s.an.Compute(ctx, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+// --- query parsing --------------------------------------------------------------
+
+type queryParams struct{ v map[string][]string }
+
+func (q queryParams) str(k string) string { return q.first(k) }
+
+func (q queryParams) int(k string) int {
+	s := q.first(k)
+	if s == "" {
+		return 0
+	}
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+func (q queryParams) bool(k string) bool {
+	s := strings.ToLower(q.first(k))
+	return s == "1" || s == "true" || s == "yes"
+}
+
+func (q queryParams) first(k string) string {
+	if vs, ok := q.v[k]; ok && len(vs) > 0 {
+		return strings.TrimSpace(vs[0])
+	}
+	return ""
+}
+
+func (q queryParams) list(k string) []string {
+	var out []string
+	for _, v := range q.v[k] {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func (q queryParams) filter() query.InstrumentFilter {
+	return query.InstrumentFilter{CodNeg: q.first("codneg"), TpMerc: q.first("tpmerc"), CodBDI: q.first("codbdi")}
+}
+
+func (q queryParams) dates() (from, to civil.Date, err error) {
+	if s := q.first("from"); s != "" {
+		if from, err = civil.Parse(s); err != nil {
+			return from, to, fmt.Errorf("from: %w", err)
+		}
+	}
+	if s := q.first("to"); s != "" {
+		if to, err = civil.Parse(s); err != nil {
+			return from, to, fmt.Errorf("to: %w", err)
+		}
+	}
+	return from, to, nil
+}

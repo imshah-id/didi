@@ -17,7 +17,9 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/phbpx/didi/internal/analytics"
 	"github.com/phbpx/didi/internal/events"
+	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/types/dec"
@@ -169,6 +171,28 @@ func New(svc *query.Service, ev *events.Service, version string) *mcp.Server {
 		return nil, out, nil
 	})
 
+	an := analytics.New(svc, ev)
+	addTool(s, &mcp.Tool{
+		Name:        "get_indicators",
+		Title:       "Get return and risk indicators",
+		Annotations: readOnly,
+		Description: "Return and risk indicators of one ticker over a window, computed in one call instead of downloading the series: total return, CAGR, annualized volatility, max drawdown (with peak/trough dates), high/low, best/worst day; optionally rolling rows with SMA/EMA, rolling volatility and drawdown. " +
+			"source='adjusted' (default) uses the event-adjusted series (mode 'all' = share-count events + gross cash distributions, so total_return ≈ pre-tax price+dividend return without reinvestment; mode 'stock' = share-count events only); source='raw' uses as-traded prices. " +
+			"ALWAYS report 'source', 'covered' (the stretch actually used; 'clipped' says it is shorter than requested), 'events_used' and 'revision'. A ticker with more than one series (BDI) needs 'codbdi'. " + EventCaveats,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in indicatorsIn) (*mcp.CallToolResult, *analytics.Result, error) {
+		p := analytics.Params{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI, Source: in.Source, Mode: in.Mode, Rolling: in.Rolling,
+			Params: indicators.Params{Windows: in.Windows, VolWindow: in.VolWindow}}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := an.Compute(ctx, p)
+		return nil, out, err
+	})
+
 	addTool(s, &mcp.Tool{
 		Name:        "list_imports",
 		Title:       "List imports",
@@ -250,6 +274,19 @@ type adjustedIn struct {
 	Strict bool   `json:"strict,omitempty" jsonschema:"Fail instead of returning rows that cannot be adjusted."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Rows per page (default 500, max 5000)."`
 	Cursor string `json:"cursor,omitempty" jsonschema:"Opaque cursor from a previous page's next_cursor."`
+}
+
+type indicatorsIn struct {
+	CodNeg    string `json:"codneg" jsonschema:"Ticker, e.g. PETR4."`
+	TpMerc    string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
+	CodBDI    string `json:"codbdi,omitempty" jsonschema:"BDI filter; required when the ticker has more than one series."`
+	From      string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
+	To        string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD."`
+	Source    string `json:"source,omitempty" jsonschema:"'adjusted' (default) or 'raw'."`
+	Mode      string `json:"mode,omitempty" jsonschema:"Adjustment mode when source is adjusted: 'all' (default) or 'stock'."`
+	Rolling   bool   `json:"rolling,omitempty" jsonschema:"Include per-day rows with SMA/EMA, rolling volatility and drawdown (can be large)."`
+	Windows   []int  `json:"windows,omitempty" jsonschema:"Moving-average windows in observations (default 21, 50, 200)."`
+	VolWindow int    `json:"vol_window,omitempty" jsonschema:"Rolling volatility window in observations (default 21)."`
 }
 
 // coverageOut extends quote coverage with the events block (RF-17).
