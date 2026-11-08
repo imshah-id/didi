@@ -254,15 +254,20 @@ func (s *Service) adjustSeries(ctx context.Context, iid int64, obs []query.Obser
 		closeOn[o.TradeDate] = o
 	}
 
-	// Resolve each event into a price factor (and quantity factor).
+	// Resolve events into steps: one per stock event, and one per ex date
+	// for cash events, because several distributions with the same ex date
+	// form a single factor (Pcom − ΣD)/Pcom, as the market convention.
 	type step struct {
 		ex    civil.Date
 		price *big.Rat // nil = unresolvable
 		qty   *big.Rat
-		ev    Event
+		evs   []Event
 		why   string
+		cashD *big.Rat // cash steps: Σ D in cents
+		pcom  *big.Rat
 	}
-	var steps []step
+	var steps []*step
+	cashSteps := map[civil.Date]*step{}
 	for _, e := range evs {
 		if mode == ModeStock && !IsStock(e.Type) {
 			continue
@@ -283,45 +288,59 @@ func (s *Service) adjustSeries(ctx context.Context, iid int64, obs []query.Obser
 		if !ex.After(first) || ex.After(last) {
 			continue // nothing before it, or after the series
 		}
-		st := step{ex: ex, ev: e}
-		switch {
-		case IsStock(e.Type):
-			num, den, ok := e.stockPriceFactor()
-			if !ok {
+		if IsStock(e.Type) {
+			st := &step{ex: ex, evs: []Event{e}}
+			if num, den, ok := e.stockPriceFactor(); ok {
+				st.price = big.NewRat(num, den) // old/new quantity
+				st.qty = big.NewRat(den, num)   // new/old quantity
+			} else {
 				st.why = "stock event without factor"
-				break
 			}
-			st.price = big.NewRat(num, den) // old/new quantity
-			st.qty = big.NewRat(den, num)   // new/old quantity
-		default:
-			if e.Value == nil || *e.Value <= 0 {
-				st.why = "cash event without value"
-				break
-			}
-			com := e.ComDate
-			if com.IsZero() {
-				com = ex.AddDays(-1)
-			}
-			o, ok := closeOn[com]
-			if !ok || o.Close <= 0 {
-				st.why = fmt.Sprintf("no observation of this instrument on com date %s", com)
-				break
-			}
-			if o.ModRef != e.Currency {
-				st.why = fmt.Sprintf("observation currency %s differs from event currency %s", o.ModRef, e.Currency)
-				break
-			}
-			// D per unit (scale 1e11) * fatcot, in cents: D_cents = value * fatcot / 1e9
-			d := new(big.Rat).SetFrac(big.NewInt(*e.Value*o.FatCot), big.NewInt(1_000_000_000))
-			pcom := new(big.Rat).SetInt64(int64(o.Close))
-			if d.Cmp(pcom) >= 0 {
-				st.why = "distribution is not smaller than the com-date close"
-				break
-			}
-			st.price = new(big.Rat).Quo(new(big.Rat).Sub(pcom, d), pcom)
-			st.qty = big.NewRat(1, 1)
+			steps = append(steps, st)
+			continue
 		}
-		steps = append(steps, st)
+		// Cash: accumulate into the step of this ex date.
+		cs := cashSteps[ex]
+		if cs == nil {
+			cs = &step{ex: ex, qty: big.NewRat(1, 1), cashD: new(big.Rat)}
+			cashSteps[ex] = cs
+			steps = append(steps, cs)
+		}
+		cs.evs = append(cs.evs, e)
+		if cs.why != "" {
+			continue // already unresolvable
+		}
+		if e.Value == nil || *e.Value <= 0 {
+			cs.why = "cash event without value"
+			continue
+		}
+		com := e.ComDate
+		if com.IsZero() {
+			com = ex.AddDays(-1)
+		}
+		o, ok := closeOn[com]
+		if !ok || o.Close <= 0 {
+			cs.why = fmt.Sprintf("no observation of this instrument on com date %s", com)
+			continue
+		}
+		if o.ModRef != e.Currency {
+			cs.why = fmt.Sprintf("observation currency %s differs from event currency %s", o.ModRef, e.Currency)
+			continue
+		}
+		// D per unit (scale 1e11) * fatcot, in cents: D_cents = value * fatcot / 1e9
+		d := new(big.Rat).SetFrac(big.NewInt(*e.Value*o.FatCot), big.NewInt(1_000_000_000))
+		cs.cashD.Add(cs.cashD, d)
+		cs.pcom = new(big.Rat).SetInt64(int64(o.Close))
+	}
+	for _, cs := range cashSteps {
+		if cs.why != "" {
+			continue
+		}
+		if cs.cashD.Cmp(cs.pcom) >= 0 {
+			cs.why = "distributions are not smaller than the com-date close"
+			continue
+		}
+		cs.price = new(big.Rat).Quo(new(big.Rat).Sub(cs.pcom, cs.cashD), cs.pcom)
 	}
 	// Apply from the latest ex date backwards.
 	sort.Slice(steps, func(i, j int) bool { return steps[i].ex.After(steps[j].ex) })
@@ -341,11 +360,11 @@ func (s *Service) adjustSeries(ctx context.Context, iid int64, obs []query.Obser
 			st := steps[si]
 			if st.price == nil {
 				broken = true
-				gaps = append(gaps, Gap{InstrumentID: iid, From: first, To: st.ex.AddDays(-1), EventID: st.ev.ID, Reason: st.why})
+				gaps = append(gaps, Gap{InstrumentID: iid, From: first, To: st.ex.AddDays(-1), EventID: st.evs[0].ID, Reason: st.why})
 			} else {
 				price = new(big.Rat).Mul(price, st.price)
 				qty = new(big.Rat).Mul(qty, st.qty)
-				used = append(used, st.ev)
+				used = append(used, st.evs...)
 			}
 			si++
 		}

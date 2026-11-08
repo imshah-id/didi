@@ -225,6 +225,34 @@ próprio antes de começar.
   (CVM dados abertos como fonte primária; site da B3 só para conferência manual).
 - PRD da fase: [PRD-F6-EVENTOS.md](PRD-F6-EVENTOS.md) (08/11/2026, rascunho para revisão).
 
+> **Estado (08/11/2026): implementada e carregada na base real.**
+>
+> - Pacotes: `pdftext` (extrator com XObjects), `proventos` (parser,
+>   107/108 reais), `cvmindex`/`cvmsource` (índice IPE + download), `events`
+>   (importação, versões, dedup, detector, manual, ajuste, leitura); store v2.
+> - CLI `didi events …`, `didi adjusted`, `update --events`; MCP
+>   `get_corporate_events`, `get_adjusted_history`, bloco de eventos em
+>   `get_coverage`. 61 testes.
+> - Carga real: índices 2025 e 2026 → 1.467 documentos, 1.458 importados,
+>   5 pendentes (4 valores fora do padrão + 1 anexo livre), 4 indisponíveis;
+>   2.346 eventos, dos quais **431 duplicatas entre protocolos** canceladas
+>   pelo `events dedup` (achado da carga real: companhias refazem o
+>   formulário a cada mudança de cronograma). 1.915 confirmados, 169
+>   órfãos (debêntures/BDRs/units). Índices 2022–2024 em carga.
+> - Detector nos ativos de referência: MGLU3 10:1 (27/05/2024), WEGE3 1:2
+>   (28/04/2021), BBAS3 1:2 (16/04/2024) — todos reais; PETR4, VALE3, ITSA4
+>   sem falsos positivos. A bonificação de 5 % de MGLU3 (30/12/2025) fica
+>   abaixo do limiar: cadastro manual.
+> - Roteiro MCP ("quanto rendeu PETR4 desde 2023"): assistente distinguiu
+>   bruto (+97,9 %) de ajustado (+141 %), listou os 19 eventos usados e
+>   apontou as lacunas (índices 2023–2024 ainda não carregados, par
+>   quase-duplicado 1202/1628) — exatamente o comportamento pedido.
+> - **Pendências:** RF-20 (FRE como propostas) adiada — exige o FCA para
+>   ligar CNPJ a ISIN; revisão manual dos 11 pares quase-duplicados que
+>   `events dedup` lista; confirmar as 3 propostas do detector na base real;
+>   regra de "conflito" do PRD §6 (mesmo ISIN e data-com, valor diferente)
+>   **não vale**: um anúncio traz vários proventos com a mesma data-com.
+
 ### Fase 7 — Integração com a plataforma
 
 - API Go (interface do núcleo) estável e versionada; eventualmente HTTP/gRPC local.

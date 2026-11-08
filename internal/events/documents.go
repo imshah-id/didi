@@ -40,7 +40,8 @@ type ProcessResult struct {
 	Skipped         int      `json:"skipped"` // no file and no fetcher
 	EventsCreated   int      `json:"events_created"`
 	EventsCancelled int      `json:"events_cancelled"`
-	Orphans         int      `json:"orphan_events"` // ISIN not present in the quote base
+	EventsDuplicate int      `json:"events_duplicate"` // lines repeating an event imported from an earlier filing
+	Orphans         int      `json:"orphan_events"`    // ISIN not present in the quote base
 	Revision        int64    `json:"revision"`
 	Pendings        []string `json:"pendings,omitempty"`
 }
@@ -118,6 +119,7 @@ func (s *Service) ProcessDocuments(ctx context.Context, o ProcessOptions) (*Proc
 			res.Imported++
 			res.EventsCreated += r.EventsCreated
 			res.EventsCancelled += r.EventsCancelled
+			res.EventsDuplicate += r.Duplicates
 			res.Orphans += r.Orphans
 		}
 	}
@@ -131,6 +133,7 @@ type DocumentResult struct {
 	Note            string
 	EventsCreated   int
 	EventsCancelled int
+	Duplicates      int // lines already present from an earlier filing
 	Orphans         int
 }
 
@@ -207,6 +210,23 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 	}
 	var newIDs []int64
 	for i, ln := range rep.Lines {
+		// Companies re-file the form whenever the payment schedule changes,
+		// repeating events already imported from an earlier protocol. Same
+		// ISIN, com date and gross value from another document is the same
+		// event (PRD-F6 §6): count it, keep the first one, link the document.
+		var dup int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM events WHERE isin = ? AND com_date = ? AND value = ? AND status = 'confirmado'
+			AND document_id IS NOT NULL AND document_id <> ? ORDER BY id LIMIT 1`,
+			ln.ISIN, dateOrNil(rep.LastDateWith), ln.GrossValue, docID).Scan(&dup)
+		if err == nil {
+			res.Duplicates++
+			if err := logChange(ctx, tx, dup, "duplicate_filing", nil, map[string]any{"document_id": docID, "line_no": i + 1, "payment_date": dateOrNil(ln.PaymentDate)}, "same ISIN, com date and value in a later filing", nil); err != nil {
+				return nil, err
+			}
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 		known, err := isinKnown(ctx, tx, ln.ISIN)
 		if err != nil {
 			return nil, err
@@ -262,8 +282,12 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 			return nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE event_documents SET status = 'imported', note = NULL, sha256 = ?, stored_path = ?, size_bytes = ?, parsed_json = ?, imported_at = ? WHERE id = ?`,
-		sum, path, size, parsedJSON, store.Now(), docID); err != nil {
+	var note any
+	if res.Duplicates > 0 {
+		note = fmt.Sprintf("%d of %d line(s) repeat events already imported from an earlier filing", res.Duplicates, len(rep.Lines))
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE event_documents SET status = 'imported', note = ?, sha256 = ?, stored_path = ?, size_bytes = ?, parsed_json = ?, imported_at = ? WHERE id = ?`,
+		note, sum, path, size, parsedJSON, store.Now(), docID); err != nil {
 		return nil, err
 	}
 	return res, tx.Commit()

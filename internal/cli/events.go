@@ -33,6 +33,7 @@ Usage: didi events <subcommand> [flags]
   replace ID <same flags as add>                         cancel ID and record a corrected event in its place
   cancel ID --reason R
   coverage                                               what the events base holds
+  dedup                                                  cancel exact duplicates across filings; list near-duplicates for review
 
 Adjusted series: didi adjusted TICKER [--from D] [--to D] [--mode all|stock] [--strict] [--all]
 `
@@ -75,6 +76,21 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		return a.eventsCancel(ctx, ev, rest)
 	case "coverage":
 		return a.eventsCoverage(ctx, ev)
+	case "dedup":
+		res, err := ev.Dedup(ctx)
+		if err != nil {
+			return a.fail(err)
+		}
+		if a.json {
+			a.emit(res)
+			return 0
+		}
+		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d event(s) cancelled, base revision %d\n", res.Groups, res.Cancelled, res.Revision)
+		for _, p := range res.Suspects {
+			fmt.Fprintf(a.stdout, "near-duplicate %s com %s pay %s: #%d %s vs #%d %s — review manually (didi events cancel ID --reason ...)\n",
+				p.ISIN, p.ComDate, p.PaymentDate, p.EventA, p.ValueA, p.EventB, p.ValueB)
+		}
+		return 0
 	case "-h", "--help", "help":
 		fmt.Fprint(a.stdout, eventsUsage)
 		return 0
