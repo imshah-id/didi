@@ -98,7 +98,7 @@ Proventos), desde out/2022. Eventos sobre ações não têm fonte estruturada:
 vêm do detector + confirmação manual. Detalhes e fatos aprendidos em
 [docs/PRD-F6-EVENTOS.md](docs/PRD-F6-EVENTOS.md).
 
-### Carteira (F11.1)
+### Carteira (F11.1, F11.2)
 
 ```sh
 didi portfolio add compra PETR4 100 @ 36.50 --date 2024-03-05 --fees 4.90 [--account XP]
@@ -108,9 +108,21 @@ didi portfolio add venda_fracao MGLU3 --event 2675 --value 4.20 --date 2024-06-1
 didi portfolio import movimentos.csv [--reason "extrato"]   # date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
 didi portfolio positions [--at 2024-12-30]                  # quantidade, preço médio, custo, último fechamento, valor, resultado, proventos, frações
 didi portfolio statement --from 2024-01-01                  # movimentações, eventos aplicados, proventos estimados e fluxos, com o caixa corrente
+didi portfolio income --from 2024-01-01 --by type           # proventos estimados e registrados: bruto, IRRF (JCP), líquido
+didi portfolio performance --benchmark CDI --real           # TWR, MWR, CAGR, vol, drawdown, resultado por componente; vs CDI/BOVA11; deflacionado pelo IPCA
+didi portfolio performance --cash-mode none --rolling       # só os ativos (compras = aportes, vendas e proventos = saídas); linhas diárias
 didi portfolio cancel 17 --reason "lançado em dobro"        # nada é apagado
 didi portfolio create filhos --desc "..."; didi portfolio list   # várias carteiras; "principal" é implícita
 ```
+
+Rentabilidade: **TWR** encadeia os fatores diários `V_t / (V_{t−1} + F_t)`
+com os fluxos externos no início do dia (como o gestor foi, independente de
+quando você aportou); **MWR** é a taxa anual (XIRR) que zera aportes,
+retiradas e valor final (como o seu dinheiro foi). CAGR, volatilidade e
+drawdown saem da série diária de TWR com as convenções de `indicators`;
+`--benchmark` e `--real` reaproveitam `compare` e `real`. A resposta declara
+a janela efetiva, o modo de caixa, os aportes implícitos, os proventos
+estimados e as cotações defasadas.
 
 As movimentações que você registra são os únicos fatos; posição, preço
 médio, caixa e resultados são **derivados a cada consulta** a partir dos
@@ -148,9 +160,9 @@ Três portas sobre o mesmo núcleo, com os mesmos contratos:
 
 | Porta | Para quem | Como |
 | --- | --- | --- |
-| MCP (`didi mcp`) | assistentes | 8 tools, inclusive `get_indicators` |
-| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates,real}`; `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação) |
-| Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})` |
+| MCP (`didi mcp`) | assistentes | 15 tools, inclusive `get_indicators` e `get_portfolio_*` (`--no-portfolio` esconde a carteira) |
+| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates,real}` e `GET /v1/portfolio/{positions,performance,income,statement,movements}` (`--no-portfolio` esconde); `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação — avisa que a carteira vai junto) |
+| Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})`; carteira com leitura **e escrita** (`AddMovement`, `PortfolioPerformance`...) |
 
 Indicadores são **estatísticas derivadas** (float64, nunca persistidas) sobre a
 série escolhida; a resposta declara `source`, `covered` (recorte efetivamente
@@ -189,11 +201,16 @@ escopo" e não persistidos.
 
 ## MCP
 
-O servidor fala stdio e expõe onze tools somente-leitura:
+O servidor fala stdio e expõe quinze tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
-`get_coverage` (com blocos de eventos e séries de referência), `list_imports`,
-`get_corporate_events`, `get_adjusted_history`, `get_indicators`,
-`get_signals`, `compare_with_benchmark` e `get_real_return`.
+`get_coverage` (com blocos de eventos, séries de referência e contagens da
+carteira), `list_imports`, `get_corporate_events`, `get_adjusted_history`,
+`get_indicators`, `get_signals`, `compare_with_benchmark`, `get_real_return`
+e, para a carteira, `get_portfolio_positions`, `get_portfolio_performance`,
+`get_portfolio_income` e `get_portfolio_statement`. As quatro da carteira
+ficam **ligadas por padrão** e carregam aviso próprio (dados registrados por
+você, estimativas e aportes implícitos declarados, dado pessoal); `didi mcp
+--no-portfolio` as esconde ([ADR-0002](docs/adr/0002-carteira-custo-caixa-imposto.md) D4).
 
 **Claude Code**
 

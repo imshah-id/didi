@@ -9,6 +9,7 @@ import (
 
 	"github.com/phbpx/didi/internal/b3source"
 	"github.com/phbpx/didi/internal/events"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/updater"
@@ -114,10 +115,24 @@ func (a *app) cmdStatus(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail(err)
 	}
+	book, err := portfolio.New(a.db).Summary(ctx)
+	if err != nil {
+		return a.fail(err)
+	}
 	if a.json {
-		a.emit(st)
+		a.emit(struct {
+			*query.Status
+			Portfolio *portfolio.BookSummary `json:"portfolio"`
+		}{st, book})
 		return 0
 	}
+	defer func() {
+		if book.Movements == 0 {
+			fmt.Fprintln(a.stdout, "portfolio     no movements (didi portfolio add ...)")
+		} else {
+			fmt.Fprintf(a.stdout, "portfolio     %d portfolio(s) · %d movement(s) · %s → %s\n", book.Portfolios, book.Movements, book.FirstDate, book.LastDate)
+		}
+	}()
 	fmt.Fprintf(a.stdout, "data dir      %s\n", a.db.Dir)
 	fmt.Fprintf(a.stdout, "revision      %d\n", st.Revision)
 	if st.Observations == 0 {

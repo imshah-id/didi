@@ -334,9 +334,53 @@ Decisões tomadas na implementação, dentro dos defaults:
   com valores 0,1 % diferentes) contam duas vezes até serem resolvidos em
   `didi events dedup`/`cancel`.
 
-Fora da F11.1, por ordem: tools MCP e rotas HTTP (F11.2), `--no-portfolio`
-(F11.2, junto com as tools), bloco em `status`/`get_coverage` (F11.2),
-`--cash-mode none` (F11.2), tabela de classes e extrato B3 (F11.3).
+### 7.2 F11.2 — entregue em 08/11/2026
+
+Decisões tomadas na implementação, dentro dos defaults:
+
+- **Data-base.** A série de TWR começa com índice 1 no **pregão anterior**
+  ao primeiro dia medido (`base_date`); o primeiro dia medido é a primeira
+  movimentação ou `from`, o que vier depois. Com `from` posterior à primeira
+  movimentação, o valor da carteira na data-base entra como fluxo inicial do
+  MWR. `from` anterior à primeira movimentação é recortado com aviso.
+- **Calendário** = datas com observação na base; uma movimentação datada
+  fora dele é aplicada no pregão seguinte. Cada posição vale pelo último
+  fechamento até o dia (carry-forward); aviso por posição com cotação
+  defasada > 10 dias úteis ou sem cotação na data final.
+- **Dia com denominador não positivo** (`V_{t−1} + F_t ≤ 0`, possível em
+  `--cash-mode none` quando uma venda supera o valor de abertura) tem
+  retorno 0 e aviso, em vez de um fator sem sentido.
+- **MWR** por bissecção em (−99 %, +1000 %), 200 iterações; sem mudança de
+  sinal ou sem raiz no intervalo, `mwr` é omitido e `mwr_note` diz por quê.
+- **Componentes do resultado.** `total = valor final − valor inicial −
+  fluxos líquidos`; `realized` e `income` são deltas do livro; `unrealized`
+  é o **residual**, então carrega também o efeito de frações pendentes e de
+  bonificações com custo atribuído. Em `--cash-mode none`, `income` é zero
+  (saiu como fluxo).
+- **Transferências em espécie** (`transferencia_entrada`/`saida`) são
+  fluxos externos ao **custo** registrado/baixado, marcados `in_kind`;
+  ignorá-las faria o TWR ler uma entrada de custódia como ganho. Em
+  `positions` aparecem como `transfers_in`/`transfers_out`, fora de
+  `deposits`/`withdrawals`.
+- **Benchmark e real** alinham na data-base e nas datas comuns: se a série
+  de referência termina antes da base de cotações (CDI publicado até D−1),
+  a comparação cobre até a última data comum e a resposta diz qual
+  (`benchmark.from/to`, `observations`). O real usa a janela recortada ao
+  último IPCA publicado e informa o nominal **dessa** janela, não o TWR
+  total.
+- **Proventos genéricos** (`provento_dinheiro`, a CVM não disse se é
+  dividendo ou JCP) entram brutos com um aviso agregado (§3.5).
+- **Estimativa substituída** por `provento_recebido` continua listada em
+  `income` com `superseded=true`, fora dos totais.
+- **`pkg/didi` escreve na carteira** (`AddMovement`, `CancelMovement`,
+  `CreatePortfolio`, `ImportPortfolioCSV`); MCP e HTTP continuam só
+  leitura. `--no-portfolio` existe em `mcp` e em `serve`; `serve
+  --allow-remote` sem `--no-portfolio` avisa que a carteira vai junto.
+- Validado na cópia da base real: identidade do resultado fecha ao centavo;
+  TWR da carteira (+35,5 %, 670 pregões) abaixo do CDI (+39,2 %) por causa
+  do caixa a 0 %; em `none` a carteira acompanha o BOVA11 (beta 0,76).
+
+Fora da F11.2: tabela de classes, extrato B3 e `sales` (F11.3).
 
 ## 8. Aceite
 

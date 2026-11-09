@@ -19,6 +19,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/ingest"
 	"github.com/phbpx/didi/internal/mcpserver"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/store"
 )
@@ -52,17 +53,17 @@ Commands:
   query <ticker>          daily series (raw); --adjusted for the event-adjusted series
   adjusted <ticker>       event-adjusted daily series (same as query --adjusted)
   events <subcommand>     corporate events: update, list, detect, confirm, add... (didi events -h)
-  portfolio <subcommand>  your movements; positions, average cost, cash derived (didi portfolio -h)
+  portfolio <subcommand>  your movements; positions, income, performance (TWR/MWR) derived (didi portfolio -h)
   indicators <ticker>     return, CAGR, volatility, drawdown, moving averages (adjusted by default)
   signals <ticker>        dated factual conditions: distance from averages/52w extremes, drawdown, yield (no advice)
   compare <ticker>        asset vs benchmark (--benchmark BOVA11|CDI|ticker): returns, excess, beta, correlation
   rates update|coverage   Banco Central reference series (CDI, SELIC, IPCA) for benchmarks
   real <ticker>           nominal vs IPCA-deflated return over whole months (--from/--to)
-  serve                   read-only JSON API on http://127.0.0.1:8777/v1
+  serve                   read-only JSON API on http://127.0.0.1:8777/v1 (--no-portfolio hides the portfolio routes)
   latest <ticker>...      last observation per ticker
   coverage [ticker]       what the base holds
-  backup <dir>            consistent copy of the database and original files
-  mcp                     serve the MCP server over stdio
+  backup <dir>            consistent copy of the database and original files (includes the portfolio)
+  mcp                     serve the MCP server over stdio (--no-portfolio hides the portfolio tools)
   version                 print version
 
 Global flags:
@@ -225,17 +226,25 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, bool) {
 
 func (a *app) cmdMCP(ctx context.Context, args []string) int {
 	fs := a.flags("mcp")
+	noPortfolio := fs.Bool("no-portfolio", false, "do not expose the portfolio tools (ADR-0002 D4)")
 	if _, ok := a.parse(fs, args); !ok {
 		return 2
 	}
 	// Nothing may be written to stdout except protocol frames.
 	fmt.Fprintf(a.stderr, "didi mcp: serving %s over stdio (revision ", a.db.Dir)
 	if rev, err := store.Revision(ctx, a.db); err == nil {
-		fmt.Fprintf(a.stderr, "%d)\n", rev)
+		fmt.Fprintf(a.stderr, "%d", rev)
 	} else {
-		fmt.Fprintln(a.stderr, "?)")
+		fmt.Fprint(a.stderr, "?")
 	}
-	if err := mcpserver.Run(ctx, query.New(a.db), events.New(a.db), a.benchmarks(), Version); err != nil && !errors.Is(err, context.Canceled) {
+	var pf *portfolio.Service
+	if *noPortfolio {
+		fmt.Fprintln(a.stderr, "; portfolio tools hidden)")
+	} else {
+		pf = portfolio.New(a.db)
+		fmt.Fprintln(a.stderr, "; portfolio tools on — use --no-portfolio to hide them)")
+	}
+	if err := mcpserver.Run(ctx, query.New(a.db), events.New(a.db), a.benchmarks(), pf, Version); err != nil && !errors.Is(err, context.Canceled) {
 		return a.fail(err)
 	}
 	return 0

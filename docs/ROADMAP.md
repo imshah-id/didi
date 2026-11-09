@@ -393,7 +393,26 @@ próprio antes de começar.
 > dd/mm/aaaa, `R$ 1.234,56`), idempotente, atômico, preservado em
 > `originals/portfolio/`. 83 testes. Binário 0.10.0. Validado numa cópia da
 > base real com PETR4 e MGLU3 (grupamento 10:1 → fração 0,5; bonificação 5 %
-> sem valor atribuído → aviso). F11.2 e F11.3 pendentes.
+> sem valor atribuído → aviso).
+
+> **Estado (08/11/2026): F11.2 implementada** — `didi portfolio income`
+> (itens estimados/registrados com bruto, IRRF do JCP e líquido; estimativa
+> substituída listada mas não contada; `--by month|type|isin`) e `didi
+> portfolio performance` (série diária de valor; TWR com fluxos no início do
+> dia; MWR por XIRR com bissecção e nota quando não resolve; CAGR, vol,
+> drawdown pela série de TWR via `indicators`; resultado = realizado +
+> proventos + não realizado (residual); `--benchmark` via
+> `benchmarks.CompareSeries`, `--real` via `benchmarks.Deflator`;
+> `--cash-mode implicit|none`; transferências em espécie viram fluxos ao
+> custo). Portas: 4 tools MCP com `PortfolioCaveat` e `--no-portfolio`
+> (decorrência b da ADR), rotas `GET /v1/portfolio/*` e `/v1/portfolios`
+> com `--no-portfolio` e aviso em `--allow-remote` (decorrência d),
+> `pkg/didi` com leitura e escrita da carteira, bloco de contagens em
+> `status`, `/v1/status` e `get_coverage`. 92 testes. Binário 0.11.0.
+> Validado na cópia da base real (4 movimentações, 670 pregões): identidade
+> do resultado fecha ao centavo; TWR +35,5 % vs CDI +39,2 % em 670 datas
+> comuns; modo `none` vs BOVA11 em 463 datas; real clipado ao IPCA de set/26.
+> F11.3 pendente.
 
 > **Definição (08/11/2026).** Livro de movimentações
 > registradas pela pessoa (compra, venda, subscrição, transferência,

@@ -16,6 +16,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/ingest"
 	"github.com/phbpx/didi/internal/mcpserver"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/store"
 	"github.com/phbpx/didi/internal/types/civil"
@@ -33,7 +34,7 @@ func connect(t *testing.T) (*mcp.ClientSession, *ingest.Importer, string) {
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	qs, ev := query.New(db), events.New(db)
-	server := mcpserver.New(qs, ev, benchmarks.New(db, qs, ev), "test")
+	server := mcpserver.New(qs, ev, benchmarks.New(db, qs, ev), portfolio.New(db), "test")
 	if _, err := server.Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,8 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false,
-		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false, "get_real_return": false}
+		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false, "get_real_return": false,
+		"get_portfolio_positions": false, "get_portfolio_performance": false, "get_portfolio_income": false, "get_portfolio_statement": false}
 	for _, tl := range tools.Tools {
 		if _, ok := want[tl.Name]; !ok {
 			t.Errorf("unexpected tool %s", tl.Name)
@@ -116,6 +118,101 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 				t.Errorf("%s description lacks the no-advice caveat (ADR-0001)", tl.Name)
 			}
 		}
+		// ADR-0002 decorrência (b): portfolio tools carry their own caveat.
+		if strings.HasPrefix(tl.Name, "get_portfolio_") {
+			if !strings.Contains(tl.Description, "PORTFOLIO SEMANTICS") || !strings.Contains(tl.Description, "NO RECOMMENDATIONS") {
+				t.Errorf("%s description lacks the portfolio or no-advice caveat (ADR-0002)", tl.Name)
+			}
+		}
+	}
+}
+
+func TestNoPortfolioHidesTools(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	qs, ev := query.New(db), events.New(db)
+	if _, err := mcpserver.New(qs, ev, benchmarks.New(db, qs, ev), nil, "test").Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools.Tools {
+		if strings.HasPrefix(tl.Name, "get_portfolio_") {
+			t.Errorf("tool %s exposed with --no-portfolio", tl.Name)
+		}
+	}
+	if len(tools.Tools) != 11 {
+		t.Errorf("tools = %d, want 11", len(tools.Tools))
+	}
+	out := call(t, cs, "get_coverage", map[string]any{})
+	if _, ok := out["portfolio"]; ok {
+		t.Error("coverage exposes the portfolio block with --no-portfolio")
+	}
+}
+
+func TestPortfolioToolsThroughMCP(t *testing.T) {
+	cs, im, dir := connect(t)
+	d1, d2, d3 := civil.Of(2024, 1, 2), civil.Of(2024, 1, 3), civil.Of(2024, 1, 4)
+	loadFile(t, im, dir,
+		cotahisttest.Cash("PETR4", d1, 4000),
+		cotahisttest.Cash("PETR4", d2, 4100),
+		cotahisttest.Cash("PETR4", d3, 4200),
+	)
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := portfolio.New(db).Add(context.Background(), portfolio.NewMovement{Type: portfolio.TypeBuy, TradeDate: d1, CodNeg: "PETR4", Quantity: 10, Price: 4000}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := call(t, cs, "get_coverage", map[string]any{})
+	pb, _ := out["portfolio"].(map[string]any)
+	if pb == nil || pb["movements"].(float64) != 1 {
+		t.Errorf("coverage portfolio block = %v", out["portfolio"])
+	}
+	out = call(t, cs, "get_portfolio_positions", map[string]any{})
+	if pos := out["positions"].([]any); len(pos) != 1 || pos[0].(map[string]any)["market_value"] != "420.00" {
+		t.Errorf("positions = %v", out["positions"])
+	}
+	if flows := out["flows"].([]any); len(flows) != 1 || flows[0].(map[string]any)["implicit"] != true {
+		t.Errorf("flows = %v", out["flows"])
+	}
+	out = call(t, cs, "get_portfolio_performance", map[string]any{"rolling": true})
+	if twr := out["twr"].(float64); twr < 0.0499 || twr > 0.0501 {
+		t.Errorf("twr = %v", twr)
+	}
+	if len(out["rolling"].([]any)) != 4 { // base day + 3 measured days
+		t.Errorf("rolling = %d", len(out["rolling"].([]any)))
+	}
+	out = call(t, cs, "get_portfolio_income", map[string]any{"by": "type"})
+	if out["total_net"] != "0.00" {
+		t.Errorf("income = %v", out)
+	}
+	out = call(t, cs, "get_portfolio_statement", map[string]any{})
+	if len(out["entries"].([]any)) != 2 { // implicit deposit + buy
+		t.Errorf("statement = %v", out["entries"])
+	}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_portfolio_positions", Arguments: map[string]any{"portfolio": "nope"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError {
+		t.Error("unknown portfolio should be a tool error")
 	}
 }
 

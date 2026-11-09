@@ -108,10 +108,23 @@ func (s *Service) RealReturn(ctx context.Context, p RealParams) (*RealReturn, er
 	res.From, res.To = from, to
 	res.Nominal.TotalReturn, res.Nominal.CAGR = nom.Summary.TotalReturn, nom.Summary.CAGR
 
-	// Accumulate whole months after month(from) through month(to).
+	infl, err := accumulate(months, p.Series, from, to)
+	if err != nil {
+		return nil, err
+	}
+	res.Inflation = infl
+	res.RealTotalReturn, res.RealCAGR = Deflate(res.Nominal.TotalReturn, infl.Accumulated, from, to)
+	return res, nil
+}
+
+// accumulate compounds whole months after month(from) through month(to).
+func accumulate(months []monthPoint, series string, from, to civil.Date) (Inflation, error) {
 	startMonth := addMonths(monthOf(from), 1)
 	endMonth := monthOf(to)
-	infl := Inflation{Series: p.Series, LastPublished: lastPublished, Accumulated: 0}
+	infl := Inflation{Series: series, Accumulated: 0}
+	if len(months) > 0 {
+		infl.LastPublished = months[len(months)-1].month
+	}
 	factor := 1.0
 	for _, m := range months {
 		if m.month.Before(startMonth) || m.month.After(endMonth) {
@@ -125,16 +138,63 @@ func (s *Service) RealReturn(ctx context.Context, p RealParams) (*RealReturn, er
 		factor *= 1 + m.rate/100
 	}
 	if infl.Months > 0 && expectedMonths(startMonth, endMonth) != infl.Months {
-		return nil, fmt.Errorf("benchmarks: %s has gaps between %s and %s (%d of %d months)", p.Series,
+		return infl, fmt.Errorf("benchmarks: %s has gaps between %s and %s (%d of %d months)", series,
 			startMonth.Time().Format("2006-01"), endMonth.Time().Format("2006-01"), infl.Months, expectedMonths(startMonth, endMonth))
 	}
 	infl.Accumulated = factor - 1
-	res.Inflation = infl
-	res.RealTotalReturn = (1+res.Nominal.TotalReturn)/factor - 1
-	if years := to.Time().Sub(from.Time()).Hours() / 24 / 365.25; years > 0 {
-		res.RealCAGR = math.Pow(1+res.RealTotalReturn, 1/years) - 1
+	return infl, nil
+}
+
+// Deflate turns a nominal total return over [from, to] into a real one and
+// its annualized rate: real = (1 + nominal) / (1 + inflation) − 1.
+func Deflate(nominal, inflation float64, from, to civil.Date) (realTotal, realCAGR float64) {
+	realTotal = (1+nominal)/(1+inflation) - 1
+	if years := to.Time().Sub(from.Time()).Hours() / 24 / 365.25; years > 0 && 1+realTotal > 0 {
+		realCAGR = math.Pow(1+realTotal, 1/years) - 1
 	}
-	return res, nil
+	return realTotal, realCAGR
+}
+
+// Deflator is the inflation window for an arbitrary nominal series (PRD-F11
+// RF-38): whole months after month(from) through month(to), with 'to'
+// clipped to the last day of the last published month.
+type Deflator struct {
+	Inflation  Inflation  `json:"inflation"`
+	From       civil.Date `json:"from"`
+	To         civil.Date `json:"to"` // effective (clipped) end
+	Clipped    bool       `json:"clipped"`
+	ClipReason string     `json:"clip_reason,omitempty"`
+}
+
+// Deflator computes the inflation accumulated between two dates, clipping
+// the end to the last published month. The caller measures its nominal
+// return over [From, To] and applies Deflate.
+func (s *Service) Deflator(ctx context.Context, series string, from, to civil.Date) (*Deflator, error) {
+	if series == "" {
+		series = SeriesIPCA
+	}
+	months, err := s.monthlySeries(ctx, series)
+	if err != nil {
+		return nil, err
+	}
+	if len(months) == 0 {
+		return nil, ErrNoInflation
+	}
+	lastPublished := months[len(months)-1].month
+	d := &Deflator{From: from, To: to}
+	if monthOf(to).After(lastPublished) {
+		clipTo := lastDayOfMonth(lastPublished)
+		if !clipTo.After(from) {
+			return nil, fmt.Errorf("benchmarks: %s is published only through %s, before the window starts (%s)", series, lastPublished.Time().Format("2006-01"), from)
+		}
+		d.Clipped = true
+		d.ClipReason = fmt.Sprintf("%s published through %s; window clipped from %s to %s", series, lastPublished.Time().Format("2006-01"), to, clipTo)
+		d.To = clipTo
+	}
+	if d.Inflation, err = accumulate(months, series, d.From, d.To); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 type monthPoint struct {

@@ -31,6 +31,11 @@ Usage: didi portfolio <subcommand> [flags]   (every subcommand takes --portfolio
   movements [--from D] [--to D] [--all]                     recorded movements (raw)
   positions [--at D]                                        positions, average cost, valuation, cash, flows
   statement [--from D] [--to D]                             movements, applied events, income and flows with running cash
+  income [--from D] [--to D] [--by month|type|isin]         distributions: estimated (events × position) and recorded, gross/IRRF/net
+  performance [--from D] [--to D] [--benchmark CDI|BOVA11] [--real] [--rolling] [--cash-mode implicit|none]
+                                                            TWR, MWR, CAGR, volatility, drawdown, result components; vs benchmark; IPCA-deflated
+
+--json everywhere; --csv for positions, statement, income and performance --rolling.
 `
 
 func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
@@ -151,6 +156,10 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 		return a.portfolioPositions(ctx, pf, rest)
 	case "statement":
 		return a.portfolioStatement(ctx, pf, rest)
+	case "income":
+		return a.portfolioIncome(ctx, pf, rest)
+	case "performance":
+		return a.portfolioPerformance(ctx, pf, rest)
 	case "-h", "--help", "help":
 		fmt.Fprint(a.stdout, portfolioUsage)
 		return 0
@@ -278,12 +287,7 @@ func (a *app) portfolioPositions(ctx context.Context, pf *portfolio.Service, arg
 		return 0
 	}
 	if a.csv {
-		t := csvout.Table{Header: []string{"isin", "codneg", "quantity", "cost", "average_price", "last_close", "last_close_date", "stale_days", "market_value", "unrealized", "realized", "income_estimated", "income_recorded", "fees_informed"}}
-		for _, x := range res.Positions {
-			t.Rows = append(t.Rows, []string{x.ISIN, x.CodNeg, strconv.FormatInt(x.Quantity, 10), x.Cost.String(), x.AveragePrice, cents(x.LastClose), dateOrEmpty(x.LastCloseDate),
-				strconv.Itoa(x.StaleDays), cents(x.MarketValue), cents(x.Unrealized), x.Realized.String(), x.IncomeEstimated.String(), x.IncomeRecorded.String(), strconv.FormatBool(x.FeesInformed)})
-		}
-		return a.writeCSV(t)
+		return a.writeCSV(csvout.Positions(res.Positions))
 	}
 	fmt.Fprintf(a.stdout, "portfolio %s · at %s · revision %d\n", res.Portfolio.Name, res.At, res.Revision)
 	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
@@ -302,7 +306,155 @@ func (a *app) portfolioPositions(ctx context.Context, pf *portfolio.Service, arg
 	}
 	fmt.Fprintf(a.stdout, "cash %s · market value %s · total %s · cost %s · unrealized %s · realized %s · income %s (estimated %s, recorded %s)\n",
 		res.Cash, res.TotalMarketValue, res.TotalValue, res.TotalCost, res.TotalUnrealized, res.TotalRealized, res.TotalIncomeEstimated+res.TotalIncomeRecorded, res.TotalIncomeEstimated, res.TotalIncomeRecorded)
-	fmt.Fprintf(a.stdout, "deposits %s (implicit %s) · withdrawals %s · %d event(s) applied\n", res.Deposits, res.ImplicitDeposits, res.Withdrawals, len(res.EventsApplied))
+	fmt.Fprintf(a.stdout, "deposits %s (implicit %s) · withdrawals %s", res.Deposits, res.ImplicitDeposits, res.Withdrawals)
+	if res.TransfersIn != 0 || res.TransfersOut != 0 {
+		fmt.Fprintf(a.stdout, " · in kind +%s −%s", res.TransfersIn, res.TransfersOut)
+	}
+	fmt.Fprintf(a.stdout, " · %d event(s) applied\n", len(res.EventsApplied))
+	for _, w := range res.Warnings {
+		fmt.Fprintln(a.stdout, "warning:", w)
+	}
+	return 0
+}
+
+func (a *app) portfolioIncome(ctx context.Context, pf *portfolio.Service, args []string) int {
+	fs := a.flags("portfolio income")
+	name := fs.String("portfolio", "", "portfolio name")
+	from := fs.String("from", "", "first credit date")
+	to := fs.String("to", "", "last credit date (default: last observation in the base)")
+	by := fs.String("by", "", "group: month | type | isin")
+	if _, ok := a.parse(fs, args); !ok {
+		return 2
+	}
+	p := portfolio.IncomeParams{Portfolio: *name, By: *by}
+	var err error
+	if p.From, err = optDate(*from); err != nil {
+		return a.fail(err)
+	}
+	if p.To, err = optDate(*to); err != nil {
+		return a.fail(err)
+	}
+	res, err := pf.Income(ctx, p)
+	if err != nil {
+		return a.fail(err)
+	}
+	if a.json {
+		a.emit(res)
+		return 0
+	}
+	if a.csv {
+		return a.writeCSV(csvout.Income(res.Items))
+	}
+	fmt.Fprintf(a.stdout, "portfolio %s · income %s → %s · revision %d\n", res.Portfolio.Name, res.From, res.To, res.Revision)
+	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "DATE\tTICKER\tTYPE\tQTY\tUNIT\tGROSS\tIRRF\tNET\tSTATUS")
+	for _, it := range res.Items {
+		status := "recorded"
+		if it.Estimated {
+			status = "estimated"
+			if it.CreditedOn == "ex" {
+				status += " (ex date)"
+			}
+		}
+		if it.Superseded {
+			status = "superseded"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", it.Date, it.CodNeg, it.Type, it.Quantity, it.UnitValue, it.Gross, it.Withholding, it.Net, status)
+	}
+	tw.Flush()
+	if len(res.Groups) > 0 {
+		fmt.Fprintf(a.stdout, "\nby %s:\n", res.By)
+		tw = tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "KEY\tITEMS\tGROSS\tIRRF\tNET\tESTIMATED\tRECORDED")
+		for _, g := range res.Groups {
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", g.Key, g.Items, g.Gross, g.Withholding, g.Net, g.Estimated, g.Recorded)
+		}
+		tw.Flush()
+	}
+	fmt.Fprintf(a.stdout, "gross %s · IRRF %s · net %s (estimated %s, recorded %s) · %d item(s)\n", res.TotalGross, res.TotalWithholding, res.TotalNet, res.TotalEstimated, res.TotalRecorded, len(res.Items))
+	fmt.Fprintln(a.stdout, "dividends/FII income gross; JCP net of IRRF only; estimates come from confirmed events × position on the com date; not a tax computation (ADR-0002)")
+	for _, w := range res.Warnings {
+		fmt.Fprintln(a.stdout, "warning:", w)
+	}
+	return 0
+}
+
+func (a *app) portfolioPerformance(ctx context.Context, pf *portfolio.Service, args []string) int {
+	fs := a.flags("portfolio performance")
+	name := fs.String("portfolio", "", "portfolio name")
+	from := fs.String("from", "", "first date (default: first movement)")
+	to := fs.String("to", "", "last date (default: last observation in the base)")
+	bench := fs.String("benchmark", "", "CDI | SELIC | ticker in the base (BOVA11 ≈ Ibovespa); empty = none")
+	real := fs.Bool("real", false, "deflate the TWR by the IPCA (whole months)")
+	rolling := fs.Bool("rolling", false, "print the daily rows (value, flow, return, index, drawdown)")
+	cashMode := fs.String("cash-mode", portfolio.CashModeImplicit, "implicit (positions + cash, implicit deposits as flows) | none (assets only)")
+	if _, ok := a.parse(fs, args); !ok {
+		return 2
+	}
+	p := portfolio.PerformanceParams{Portfolio: *name, Benchmark: *bench, Real: *real, Rolling: *rolling, CashMode: *cashMode}
+	var err error
+	if p.From, err = optDate(*from); err != nil {
+		return a.fail(err)
+	}
+	if p.To, err = optDate(*to); err != nil {
+		return a.fail(err)
+	}
+	res, err := pf.Performance(ctx, p)
+	if err != nil {
+		return a.fail(err)
+	}
+	if a.json {
+		a.emit(res)
+		return 0
+	}
+	if a.csv {
+		if !*rolling {
+			return a.fail(fmt.Errorf("--csv for performance needs --rolling (the summary is a single record; use --json)"))
+		}
+		return a.writeCSV(csvout.Performance(res.Rolling))
+	}
+	s := res.Summary
+	fmt.Fprintf(a.stdout, "portfolio %s · %s → %s (base %s) · %d trading days · cash mode %s · revision %d\n", res.Portfolio.Name, res.From, res.To, res.BaseDate, res.Observations, res.CashMode, res.Revision)
+	fmt.Fprintf(a.stdout, "value         %s → %s\n", res.StartValue, res.EndValue)
+	fmt.Fprintf(a.stdout, "flows         deposits %s (implicit %s) · withdrawals %s", res.Deposits, res.ImplicitDeposits, res.Withdrawals)
+	if res.TransfersIn != 0 || res.TransfersOut != 0 {
+		fmt.Fprintf(a.stdout, " · in kind +%s −%s", res.TransfersIn, res.TransfersOut)
+	}
+	fmt.Fprintf(a.stdout, " · net %s\n", res.NetFlows)
+	fmt.Fprintf(a.stdout, "result        %s = realized %s + income %s + unrealized %s\n", res.Result.Total, res.Result.Realized, res.Result.Income, res.Result.Unrealized)
+	fmt.Fprintf(a.stdout, "TWR           %+.2f%%   CAGR %+.2f%% a.a.\n", res.TWR*100, s.CAGR*100)
+	if res.MWR != nil {
+		fmt.Fprintf(a.stdout, "MWR (XIRR)    %+.2f%% a.a.\n", *res.MWR*100)
+	} else {
+		fmt.Fprintf(a.stdout, "MWR (XIRR)    n/a — %s\n", res.MWRNote)
+	}
+	fmt.Fprintf(a.stdout, "volatility    %.2f%% a.a. · max drawdown %.2f%% (%s → %s) · best/worst day %+.2f%% / %+.2f%%\n", s.Volatility*100, s.MaxDrawdown*100, s.MaxDrawdownPeak, s.MaxDrawdownLow, s.BestDay*100, s.WorstDay*100)
+	if b := res.Benchmark; b != nil {
+		fmt.Fprintf(a.stdout, "vs %-10s %+.2f%% (portfolio) vs %+.2f%% · excess %+.2f pp · relative %+.2f%% · %d common dates %s → %s", b.Benchmark.Name, b.Asset.Summary.TotalReturn*100, b.Benchmark.Summary.TotalReturn*100, b.ExcessReturn*100, b.RelativeReturn*100, b.Observations, b.From, b.To)
+		if b.Benchmark.Kind != "rate_index" {
+			fmt.Fprintf(a.stdout, " · beta %.2f · correlation %.2f", b.Beta, b.Correlation)
+		}
+		fmt.Fprintln(a.stdout)
+		if b.Benchmark.Describes != "" {
+			fmt.Fprintf(a.stdout, "              benchmark: %s\n", b.Benchmark.Describes)
+		}
+	}
+	if r := res.Real; r != nil {
+		fmt.Fprintf(a.stdout, "real          nominal %+.2f%% · %s %+.2f%% over %d whole month(s) %s → %s · real %+.2f%% (CAGR %+.2f%% a.a.)", r.NominalTotalReturn*100, r.Inflation.Series, r.Inflation.Accumulated*100, r.Inflation.Months, ym(r.Inflation.FromMonth), ym(r.Inflation.ToMonth), r.RealTotalReturn*100, r.RealCAGR*100)
+		if r.Clipped {
+			fmt.Fprintf(a.stdout, " · CLIPPED: %s", r.ClipReason)
+		}
+		fmt.Fprintln(a.stdout)
+	}
+	if *rolling {
+		tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "DATE\tMARKET\tCASH\tVALUE\tFLOW\tRET\tINDEX\tDD")
+		for _, r := range res.Rolling {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%.6f\t%.2f%%\n", r.Date, r.MarketValue, r.Cash, r.Value, r.Flow, pct(r.Return), r.Index, r.Drawdown*100)
+		}
+		tw.Flush()
+	}
+	fmt.Fprintln(a.stdout, "TWR: flows at the start of the day; MWR: annual XIRR; cash at 0%; estimated income and implicit deposits declared; not a recommendation (ADR-0001), not a tax computation (ADR-0002)")
 	for _, w := range res.Warnings {
 		fmt.Fprintln(a.stdout, "warning:", w)
 	}
@@ -334,12 +486,7 @@ func (a *app) portfolioStatement(ctx context.Context, pf *portfolio.Service, arg
 		return 0
 	}
 	if a.csv {
-		t := csvout.Table{Header: []string{"date", "kind", "type", "movement_id", "event_id", "isin", "codneg", "quantity_delta", "cash_delta", "cash_after", "implicit", "estimated", "description"}}
-		for _, e := range res.Entries {
-			t.Rows = append(t.Rows, []string{e.Date.String(), e.Kind, e.Type, i64(e.MovementID), i64(e.EventID), e.ISIN, e.CodNeg, strconv.FormatInt(e.QuantityDelta, 10),
-				e.CashDelta.String(), e.CashAfter.String(), strconv.FormatBool(e.Implicit), strconv.FormatBool(e.Estimated), e.Description})
-		}
-		return a.writeCSV(t)
+		return a.writeCSV(csvout.Statement(res.Entries))
 	}
 	fmt.Fprintf(a.stdout, "portfolio %s · %s → %s · revision %d\n", res.Portfolio.Name, res.From, res.To, res.Revision)
 	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)

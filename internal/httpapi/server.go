@@ -20,6 +20,7 @@ import (
 	"github.com/phbpx/didi/internal/csvout"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
@@ -35,12 +36,14 @@ type Server struct {
 	an      *analytics.Service
 	sg      *signals.Service
 	bm      *benchmarks.Service
+	pf      *portfolio.Service // nil hides the portfolio routes
 	version string
 }
 
-// New builds the handler set.
-func New(qs *query.Service, ev *events.Service, bm *benchmarks.Service, version string) *Server {
-	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: bm, version: version}
+// New builds the handler set. pf may be nil to leave the portfolio out
+// (ADR-0002 D4: the API is loopback-only by default and carries personal data).
+func New(qs *query.Service, ev *events.Service, bm *benchmarks.Service, pf *portfolio.Service, version string) *Server {
+	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: bm, pf: pf, version: version}
 }
 
 // ErrNotLoopback is returned by Listen for non-local addresses without allowRemote.
@@ -63,6 +66,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/compare", s.wrap(s.compare))
 	mux.HandleFunc("GET /v1/rates", s.wrap(s.rates))
 	mux.HandleFunc("GET /v1/real", s.wrap(s.real))
+	if s.pf != nil {
+		mux.HandleFunc("GET /v1/portfolio/positions", s.wrap(s.pfPositions))
+		mux.HandleFunc("GET /v1/portfolio/performance", s.wrap(s.pfPerformance))
+		mux.HandleFunc("GET /v1/portfolio/income", s.wrap(s.pfIncome))
+		mux.HandleFunc("GET /v1/portfolio/statement", s.wrap(s.pfStatement))
+		mux.HandleFunc("GET /v1/portfolio/movements", s.wrap(s.pfMovements))
+		mux.HandleFunc("GET /v1/portfolios", s.wrap(s.pfList))
+	}
 	return mux
 }
 
@@ -123,6 +134,10 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				status, code = http.StatusNotFound, "no_data"
 			case errors.Is(err, events.ErrUnadjustable):
 				status, code = http.StatusUnprocessableEntity, "unadjustable"
+			case errors.Is(err, portfolio.ErrNotFound):
+				status, code = http.StatusNotFound, "unknown_portfolio"
+			case errors.Is(err, portfolio.ErrNoMovements), errors.Is(err, benchmarks.ErrNoOverlap), errors.Is(err, benchmarks.ErrNoInflation), errors.Is(err, benchmarks.ErrNoRates):
+				status, code = http.StatusNotFound, "no_data"
 			case strings.Contains(err.Error(), "not in the base"):
 				status, code = http.StatusNotFound, "unknown_instrument"
 			}
@@ -137,7 +152,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest and signals", Code: "bad_request"})
+			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest, signals, portfolio/positions, portfolio/statement, portfolio/income and portfolio/performance?rolling=true", Code: "bad_request"})
 			return
 		}
 		json.NewEncoder(w).Encode(out)
@@ -157,41 +172,148 @@ func csvTable(out any) (csvout.Table, bool) {
 		return csvout.Latest(v.Quotes), true
 	case *signals.Result:
 		return csvout.Signals(v.Signals), true
+	case *portfolio.PositionsResult:
+		return csvout.Positions(v.Positions), true
+	case *portfolio.StatementResult:
+		return csvout.Statement(v.Entries), true
+	case *portfolio.IncomeResult:
+		return csvout.Income(v.Items), true
+	case *portfolio.PerformanceResult:
+		if len(v.Rolling) > 0 {
+			return csvout.Performance(v.Rolling), true
+		}
 	}
 	return csvout.Table{}, false
 }
 
 func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	routes := map[string]string{
+		"GET /v1/status":      "revision, coverage, freshness",
+		"GET /v1/instruments": "text, tpmerc, codbdi, limit, cursor, group_by",
+		"GET /v1/history":     "codneg*, tpmerc, codbdi, from, to, limit, cursor — raw daily series",
+		"GET /v1/adjusted":    "codneg*, tpmerc, codbdi, from, to, mode=all|stock, strict, limit, cursor — event-adjusted series",
+		"GET /v1/latest":      "codnegs* (comma-separated), tpmerc, codbdi",
+		"GET /v1/coverage":    "codneg, tpmerc, codbdi, granularity=year|month — quotes and events coverage",
+		"GET /v1/events":      "codneg|isin*, from, to, types, statuses, limit, after_id",
+		"GET /v1/imports":     "status, limit, before_id",
+		"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
+		"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
+		"GET /v1/compare":     "codneg*, tpmerc, codbdi, benchmark=BOVA11|CDI|SELIC|ticker, from, to, source — asset vs benchmark on common dates",
+		"GET /v1/rates":       "coverage of the Banco Central reference series (CDI, SELIC, IPCA)",
+		"GET /v1/real":        "codneg*, tpmerc, codbdi, from, to, source — nominal vs IPCA-deflated return over whole months",
+	}
+	notes := append(append([]string{}, query.Notes...), analytics.Notes...)
+	if s.pf != nil {
+		routes["GET /v1/portfolios"] = "the user's portfolios (names, movement counts)"
+		routes["GET /v1/portfolio/positions"] = "portfolio, at — positions, average cost, valuation, cash, flows (personal data)"
+		routes["GET /v1/portfolio/performance"] = "portfolio, from, to, benchmark, real, rolling, cash_mode=implicit|none — TWR, MWR, risk, result components"
+		routes["GET /v1/portfolio/income"] = "portfolio, from, to, by=month|type|isin — estimated and recorded distributions"
+		routes["GET /v1/portfolio/statement"] = "portfolio, from, to — chronological book with running cash"
+		routes["GET /v1/portfolio/movements"] = "portfolio, from, to, all — recorded movements (raw)"
+		notes = append(notes, portfolio.Notes...)
+	}
 	json.NewEncoder(w).Encode(map[string]any{
 		"service": "didi", "version": s.version, "read_only": true,
-		"routes": map[string]string{
-			"GET /v1/status":      "revision, coverage, freshness",
-			"GET /v1/instruments": "text, tpmerc, codbdi, limit, cursor, group_by",
-			"GET /v1/history":     "codneg*, tpmerc, codbdi, from, to, limit, cursor — raw daily series",
-			"GET /v1/adjusted":    "codneg*, tpmerc, codbdi, from, to, mode=all|stock, strict, limit, cursor — event-adjusted series",
-			"GET /v1/latest":      "codnegs* (comma-separated), tpmerc, codbdi",
-			"GET /v1/coverage":    "codneg, tpmerc, codbdi, granularity=year|month — quotes and events coverage",
-			"GET /v1/events":      "codneg|isin*, from, to, types, statuses, limit, after_id",
-			"GET /v1/imports":     "status, limit, before_id",
-			"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
-			"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
-			"GET /v1/compare":     "codneg*, tpmerc, codbdi, benchmark=BOVA11|CDI|SELIC|ticker, from, to, source — asset vs benchmark on common dates",
-			"GET /v1/rates":       "coverage of the Banco Central reference series (CDI, SELIC, IPCA)",
-			"GET /v1/real":        "codneg*, tpmerc, codbdi, from, to, source — nominal vs IPCA-deflated return over whole months",
-		},
-		"notes": append(append([]string{}, query.Notes...), analytics.Notes...),
+		"portfolio": s.pf != nil,
+		"routes":    routes,
+		"notes":     notes,
 	})
 }
 
 // --- handlers ---------------------------------------------------------------
+
+// statusOut adds the portfolio block (counts only) to the base status.
+type statusOut struct {
+	*query.Status
+	Portfolio *portfolio.BookSummary `json:"portfolio,omitempty"`
+}
 
 func (s *Server) status(ctx context.Context, _ queryParams) (any, int64, error) {
 	st, err := s.qs.Status(ctx, civil.Today())
 	if err != nil {
 		return nil, 0, err
 	}
-	return st, st.Revision, nil
+	out := statusOut{Status: st}
+	if s.pf != nil {
+		if out.Portfolio, err = s.pf.Summary(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
+	return out, st.Revision, nil
+}
+
+func (s *Server) pfList(ctx context.Context, _ queryParams) (any, int64, error) {
+	out, err := s.pf.ListPortfolios(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfPositions(ctx context.Context, q queryParams) (any, int64, error) {
+	p := portfolio.PositionsParams{Portfolio: q.str("portfolio")}
+	if a := q.str("at"); a != "" {
+		d, err := civil.Parse(a)
+		if err != nil {
+			return nil, 0, fmt.Errorf("at: %w", err)
+		}
+		p.At = d
+	}
+	out, err := s.pf.Positions(ctx, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfPerformance(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.pf.Performance(ctx, portfolio.PerformanceParams{Portfolio: q.str("portfolio"), From: from, To: to,
+		Benchmark: q.str("benchmark"), Real: q.bool("real"), Rolling: q.bool("rolling"), CashMode: q.str("cash_mode")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfIncome(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.pf.Income(ctx, portfolio.IncomeParams{Portfolio: q.str("portfolio"), From: from, To: to, By: q.str("by")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfStatement(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.pf.Statement(ctx, portfolio.StatementParams{Portfolio: q.str("portfolio"), From: from, To: to})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfMovements(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.pf.Movements(ctx, portfolio.MovementsParams{Portfolio: q.str("portfolio"), From: from, To: to, All: q.bool("all")})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
 }
 
 func (s *Server) instruments(ctx context.Context, q queryParams) (any, int64, error) {

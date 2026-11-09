@@ -17,6 +17,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/httpapi"
 	"github.com/phbpx/didi/internal/ingest"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/store"
 	"github.com/phbpx/didi/internal/types/civil"
@@ -48,10 +49,13 @@ func setup(t *testing.T) (*httptest.Server, *events.Service) {
 		t.Fatal(err)
 	}
 	qsvc, ev := query.New(db), events.New(db)
-	srv := httptest.NewServer(httpapi.New(qsvc, ev, benchmarks.New(db, qsvc, ev), "test").Handler())
+	srv := httptest.NewServer(httpapi.New(qsvc, ev, benchmarks.New(db, qsvc, ev), portfolio.New(db), "test").Handler())
 	t.Cleanup(srv.Close)
+	testDB = db
 	return srv, ev
 }
+
+var testDB *store.DB
 
 func get(t *testing.T, srv *httptest.Server, path string) (int, http.Header, map[string]any) {
 	t.Helper()
@@ -161,8 +165,90 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestPortfolioRoutes(t *testing.T) {
+	srv, _ := setup(t)
+	ctx := context.Background()
+	pf := portfolio.New(testDB)
+	// Two buys at the close on the first two days (100.00, 101.00), no fees.
+	if _, err := pf.Add(ctx, portfolio.NewMovement{Type: portfolio.TypeBuy, TradeDate: civil.Of(2024, 1, 2), CodNeg: "PETR4", Quantity: 10, Price: 10000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pf.Add(ctx, portfolio.NewMovement{Type: portfolio.TypeBuy, TradeDate: civil.Of(2024, 1, 3), CodNeg: "PETR4", Quantity: 10, Price: 10100}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, out := get(t, srv, "/v1/status")
+	if code != 200 || out["portfolio"].(map[string]any)["movements"].(float64) != 2 {
+		t.Errorf("status portfolio block: %d %v", code, out["portfolio"])
+	}
+	code, _, out = get(t, srv, "/v1")
+	if code != 200 || out["portfolio"] != true {
+		t.Errorf("index: %d %v", code, out["portfolio"])
+	}
+	code, _, out = get(t, srv, "/v1/portfolios")
+	if code != 200 || len(out["portfolios"].([]any)) != 1 {
+		t.Errorf("portfolios: %d %v", code, out)
+	}
+	code, hdr, out := get(t, srv, "/v1/portfolio/positions")
+	if code != 200 || hdr.Get("X-Didi-Revision") == "" || out["total_market_value"] != "2080.00" || out["implicit_deposits"] != "2010.00" {
+		t.Errorf("positions: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/performance?rolling=true&cash_mode=none")
+	// Day 1: 10 @ 100 → 1000 (flow 1000, V 1000, r 0). Day 2: +10 @ 101 (flow 1010), V 20×101 = 2020 → r 0.498%.
+	// Days 3-5: 102, 103, 104. Index = 1 × 2020/2010 × 2040/2020 × 2060/2040 × 2080/2060 = 2080/2010.
+	if code != 200 || out["cash_mode"] != "none" || out["end_value"] != "2080.00" || out["net_flows"] != "2010.00" {
+		t.Errorf("performance: %d %v", code, out)
+	}
+	if twr := out["twr"].(float64); twr < 2080.0/2010-1-1e-9 || twr > 2080.0/2010-1+1e-9 {
+		t.Errorf("twr = %v", twr)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/income?by=month")
+	if code != 200 || out["total_net"] != "0.00" {
+		t.Errorf("income: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/statement")
+	if code != 200 || len(out["entries"].([]any)) != 4 {
+		t.Errorf("statement: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/movements")
+	if code != 200 || len(out["movements"].([]any)) != 2 {
+		t.Errorf("movements: %d %v", code, out)
+	}
+	resp, err := http.Get(srv.URL + "/v1/portfolio/positions?format=csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.HasPrefix(string(body), "isin,codneg,quantity,") || strings.Count(string(body), "\n") != 2 {
+		t.Errorf("positions csv: %q", body)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/positions?portfolio=nope")
+	if code != 404 || out["code"] != "unknown_portfolio" {
+		t.Errorf("unknown portfolio: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/performance?benchmark=CDI")
+	if code != 404 || out["code"] != "no_data" {
+		t.Errorf("benchmark without rates: %d %v", code, out)
+	}
+
+	// --no-portfolio: routes absent, blocks absent.
+	qsvc, ev := query.New(testDB), events.New(testDB)
+	hidden := httptest.NewServer(httpapi.New(qsvc, ev, benchmarks.New(testDB, qsvc, ev), nil, "test").Handler())
+	defer hidden.Close()
+	if resp, err := http.Get(hidden.URL + "/v1/portfolio/positions"); err != nil || resp.StatusCode != 404 {
+		t.Errorf("hidden portfolio route: %v %v", err, resp)
+	} else {
+		resp.Body.Close()
+	}
+	code, _, out = get(t, hidden, "/v1/status")
+	if code != 200 || out["portfolio"] != nil {
+		t.Errorf("hidden status block: %d %v", code, out["portfolio"])
+	}
+}
+
 func TestLoopbackGuard(t *testing.T) {
-	s := httpapi.New(nil, nil, nil, "test")
+	s := httpapi.New(nil, nil, nil, nil, "test")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := s.ListenAndServe(ctx, "0.0.0.0:0", false); err != httpapi.ErrNotLoopback {

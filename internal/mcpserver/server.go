@@ -21,6 +21,7 @@ import (
 	"github.com/phbpx/didi/internal/benchmarks"
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
@@ -44,17 +45,27 @@ var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
 // Caveats is the semantic preamble shared by the price-returning tools.
 var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
 
+// PortfolioCaveat travels with the portfolio tools (ADR-0002 D4, decorrência b).
+const PortfolioCaveat = "PORTFOLIO SEMANTICS: these are the user's own records (movements they typed or imported), not broker data, and everything else is DERIVED from them plus the confirmed corporate events of the base. " +
+	"Estimates and assumptions are declared and must be repeated to the user: income estimated from events × position (estimated=true), IMPLICIT deposits recorded to cover purchases without cash balance (flows with implicit=true), fees missing when not informed, stale quotes (stale_days), bonus events without a declared value. " +
+	"The average cost is the portfolio's, not necessarily the tax one. Didi does not assess tax and this is not a tax computation (ADR-0002). " +
+	"This is personal financial data: do not repeat it beyond what the user asked, and never infer advice from it."
+
 // New builds an MCP server bound to svc. Run it with server.Run(ctx, transport).
-func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, version string) *mcp.Server {
+// pf may be nil: then the portfolio tools are not registered (`didi mcp
+// --no-portfolio`, ADR-0002 D4).
+func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *portfolio.Service, version string) *mcp.Server {
+	instructions := "Didi serves a LOCAL base of B3 (Brazilian exchange) daily historical quotes imported from COTAHIST files. " +
+		"Coverage depends on what the user has imported: always check get_coverage or the 'instruments' field of a response before concluding that data does not exist. " +
+		Caveats + " " + AdviceCaveat
+	if pf != nil {
+		instructions += " The user's portfolio (movements they recorded) is available through the get_portfolio_* tools; " + PortfolioCaveat
+	}
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "didi",
 		Title:   "Didi — B3 historical quotes",
 		Version: version,
-	}, &mcp.ServerOptions{
-		Instructions: "Didi serves a LOCAL base of B3 (Brazilian exchange) daily historical quotes imported from COTAHIST files. " +
-			"Coverage depends on what the user has imported: always check get_coverage or the 'instruments' field of a response before concluding that data does not exist. " +
-			Caveats + " " + AdviceCaveat,
-	})
+	}, &mcp.ServerOptions{Instructions: instructions})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
 
 	addTool(s, &mcp.Tool{
@@ -133,7 +144,13 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, version
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, &coverageOut{CoverageResult: *out, Events: evc, Rates: rates}, nil
+		cov := &coverageOut{CoverageResult: *out, Events: evc, Rates: rates}
+		if pf != nil {
+			if cov.Portfolio, err = pf.Summary(ctx); err != nil {
+				return nil, nil, err
+			}
+		}
+		return nil, cov, nil
 	})
 
 	addTool(s, &mcp.Tool{
@@ -276,12 +293,93 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, version
 		return nil, out, err
 	})
 
+	if pf != nil {
+		addPortfolioTools(s, pf, readOnly)
+	}
 	return s
 }
 
+// addPortfolioTools registers the read-only portfolio tools (PRD-F11 §6.3).
+func addPortfolioTools(s *mcp.Server, pf *portfolio.Service, readOnly *mcp.ToolAnnotations) {
+	addTool(s, &mcp.Tool{
+		Name:        "get_portfolio_positions",
+		Title:       "Get portfolio positions",
+		Annotations: readOnly,
+		Description: "Positions of one of the user's portfolios on a date (default: last observation in the base): per ISIN the current ticker, quantity, total cost, the portfolio's average price, pending fractions, last close with its date and stale_days, market value, unrealized and realized result, income (estimated and recorded), events applied; plus cash, totals, the external flows (explicit and IMPLICIT deposits, withdrawals, in-kind transfers) and warnings. " +
+			"Portfolio names come from get_coverage's 'portfolio' block or from the user; empty = 'principal'. ALWAYS report 'warnings', implicit flows and estimated income as such. " + PortfolioCaveat + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in pfPositionsIn) (*mcp.CallToolResult, *portfolio.PositionsResult, error) {
+		p := portfolio.PositionsParams{Portfolio: in.Portfolio}
+		var err error
+		if p.At, err = optDate(in.At, "at"); err != nil {
+			return nil, nil, err
+		}
+		out, err := pf.Positions(ctx, p)
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_portfolio_performance",
+		Title:       "Get portfolio performance",
+		Annotations: readOnly,
+		Description: "Return of a portfolio over a window: TWR (daily chaining, external flows at the start of the day), MWR (annual XIRR; 'mwr_note' when it cannot be solved), CAGR/volatility/drawdown of the TWR index, the R$ result split into realized, income and unrealized (residual), start/end values and the flows. " +
+			"Optional 'benchmark' (CDI, SELIC or a ticker such as BOVA11) compares the TWR index on common dates with the conventions of compare_with_benchmark; 'real' deflates it by the IPCA over whole months with the conventions of get_real_return (clipped to the last published month). " +
+			"'cash_mode' = 'implicit' (default: positions + cash at 0%, implicit deposits as flows) or 'none' (assets only: purchases are inflows, sales and distributions outflows). 'rolling' adds the daily rows (can be large). " +
+			"ALWAYS report the effective 'from'/'to', the cash mode, implicit deposits, estimated income and warnings. " + PortfolioCaveat + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in pfPerformanceIn) (*mcp.CallToolResult, *portfolio.PerformanceResult, error) {
+		p := portfolio.PerformanceParams{Portfolio: in.Portfolio, Benchmark: in.Benchmark, Real: in.Real, Rolling: in.Rolling, CashMode: in.CashMode}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := pf.Performance(ctx, p)
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_portfolio_income",
+		Title:       "Get portfolio income",
+		Annotations: readOnly,
+		Description: "Cash distributions credited to a portfolio in a window, one item per event or recorded receipt: ticker, type (dividendo, jcp, rendimento, provento_dinheiro, provento_recebido), credit date, quantity on the com date, gross value per unit, gross, withholding (IRRF on JCP by the dated table), net, estimated or recorded, and superseded estimates (listed, not counted). " +
+			"'by' = month, type or isin adds 'groups' with sums. Dividends and FII income are GROSS; JCP is net of IRRF only. " + PortfolioCaveat + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in pfIncomeIn) (*mcp.CallToolResult, *portfolio.IncomeResult, error) {
+		p := portfolio.IncomeParams{Portfolio: in.Portfolio, By: in.By}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := pf.Income(ctx, p)
+		return nil, out, err
+	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_portfolio_statement",
+		Title:       "Get portfolio statement",
+		Annotations: readOnly,
+		Description: "Chronological book of a portfolio in a window: movements as recorded, stock events applied on their ex date (with fractions), income credits (estimated=true when derived from events) and cash flows (implicit=true when recorded by Didi), each with the quantity and cash deltas and the running cash balance. " +
+			"Use it to explain a position or a number from the other tools. " + PortfolioCaveat + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in pfStatementIn) (*mcp.CallToolResult, *portfolio.StatementResult, error) {
+		p := portfolio.StatementParams{Portfolio: in.Portfolio}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := pf.Statement(ctx, p)
+		return nil, out, err
+	})
+}
+
 // Run serves over stdio until ctx is cancelled or the client disconnects.
-func Run(ctx context.Context, svc *query.Service, ev *events.Service, bm *benchmarks.Service, version string) error {
-	return New(svc, ev, bm, version).Run(ctx, &mcp.StdioTransport{})
+func Run(ctx context.Context, svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *portfolio.Service, version string) error {
+	return New(svc, ev, bm, pf, version).Run(ctx, &mcp.StdioTransport{})
 }
 
 // --- tool inputs -----------------------------------------------------------
@@ -386,11 +484,40 @@ type realIn struct {
 	Source string `json:"source,omitempty" jsonschema:"Nominal leg: 'adjusted' (default) or 'raw'."`
 }
 
-// coverageOut extends quote coverage with the events and rates blocks.
+type pfPositionsIn struct {
+	Portfolio string `json:"portfolio,omitempty" jsonschema:"Portfolio name; empty = principal."`
+	At        string `json:"at,omitempty" jsonschema:"Reference date, YYYY-MM-DD; empty = last observation in the base."`
+}
+
+type pfPerformanceIn struct {
+	Portfolio string `json:"portfolio,omitempty" jsonschema:"Portfolio name; empty = principal."`
+	From      string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD; empty = first movement."`
+	To        string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD; empty = last observation in the base."`
+	Benchmark string `json:"benchmark,omitempty" jsonschema:"CDI, SELIC or a ticker of the base used as index proxy (BOVA11 ≈ Ibovespa); empty = no comparison."`
+	Real      bool   `json:"real,omitempty" jsonschema:"Also deflate the TWR by the IPCA (whole months)."`
+	Rolling   bool   `json:"rolling,omitempty" jsonschema:"Include the daily valuation rows (value, flow, return, index, drawdown)."`
+	CashMode  string `json:"cash_mode,omitempty" jsonschema:"'implicit' (default) or 'none'."`
+}
+
+type pfIncomeIn struct {
+	Portfolio string `json:"portfolio,omitempty" jsonschema:"Portfolio name; empty = principal."`
+	From      string `json:"from,omitempty" jsonschema:"Credit date >= YYYY-MM-DD."`
+	To        string `json:"to,omitempty" jsonschema:"Credit date <= YYYY-MM-DD; empty = last observation in the base."`
+	By        string `json:"by,omitempty" jsonschema:"Grouping: month, type or isin; empty = items only."`
+}
+
+type pfStatementIn struct {
+	Portfolio string `json:"portfolio,omitempty" jsonschema:"Portfolio name; empty = principal."`
+	From      string `json:"from,omitempty" jsonschema:"First date, inclusive, YYYY-MM-DD."`
+	To        string `json:"to,omitempty" jsonschema:"Last date, inclusive, YYYY-MM-DD; empty = last observation in the base."`
+}
+
+// coverageOut extends quote coverage with the events, rates and portfolio blocks.
 type coverageOut struct {
 	query.CoverageResult
-	Events *events.Coverage            `json:"events,omitempty"`
-	Rates  []benchmarks.SeriesCoverage `json:"reference_series,omitempty"`
+	Events    *events.Coverage            `json:"events,omitempty"`
+	Rates     []benchmarks.SeriesCoverage `json:"reference_series,omitempty"`
+	Portfolio *portfolio.BookSummary      `json:"portfolio,omitempty"` // counts only; absent with --no-portfolio
 }
 
 // --- plumbing --------------------------------------------------------------

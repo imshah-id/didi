@@ -13,6 +13,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/httpapi"
 	"github.com/phbpx/didi/internal/indicators"
+	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
 )
 
@@ -104,11 +105,21 @@ func (a *app) cmdServe(ctx context.Context, args []string) int {
 	fs := a.flags("serve")
 	addr := fs.String("addr", httpapi.DefaultAddr, "listen address")
 	allowRemote := fs.Bool("allow-remote", false, "allow a non-loopback address (no authentication!)")
+	noPortfolio := fs.Bool("no-portfolio", false, "do not expose the portfolio routes (ADR-0002 D4)")
 	if _, ok := a.parse(fs, args); !ok {
 		return 2
 	}
-	srv := httpapi.New(query.New(a.db), events.New(a.db), a.benchmarks(), Version)
+	var pf *portfolio.Service
+	if !*noPortfolio {
+		pf = portfolio.New(a.db)
+	}
+	srv := httpapi.New(query.New(a.db), events.New(a.db), a.benchmarks(), pf, Version)
 	fmt.Fprintf(a.stderr, "didi serve: read-only JSON API on http://%s/v1 (data %s)\n", *addr, a.db.Dir)
+	if *allowRemote && pf != nil {
+		// ADR-0002 decorrência (d): the API has no authentication and the
+		// portfolio is personal data.
+		fmt.Fprintln(a.stderr, "WARNING: --allow-remote exposes your PORTFOLIO (positions, movements, results) to anyone who can reach this address, without authentication. Add --no-portfolio to serve only market data.")
+	}
 	if err := srv.ListenAndServe(ctx, *addr, *allowRemote); err != nil && !errors.Is(err, context.Canceled) {
 		return a.fail(err)
 	}

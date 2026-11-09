@@ -69,11 +69,11 @@ func ensurePortfolio(ctx context.Context, q store.Querier, name string) (p Portf
 	if err == nil {
 		return p, false, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(err, ErrNotFound) {
 		return p, false, err
 	}
 	if name != DefaultPortfolio {
-		return p, false, fmt.Errorf("portfolio: %q does not exist (didi portfolio create %s)", name, name)
+		return p, false, err
 	}
 	p, err = insertPortfolio(ctx, q, name, "Carteira padrão")
 	return p, true, err
@@ -87,9 +87,15 @@ func loadPortfolio(ctx context.Context, q store.Querier, name string) (Portfolio
 			(SELECT MIN(trade_date) FROM movements m WHERE m.portfolio_id = p.id AND m.status = 'ativo'),
 			(SELECT MAX(trade_date) FROM movements m WHERE m.portfolio_id = p.id AND m.status = 'ativo')
 		FROM portfolios p WHERE p.name = ?`, name).Scan(&p.ID, &p.Name, &p.Description, &p.Currency, &p.CreatedAt, &p.Movements, &first, &last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, fmt.Errorf("%w: %q (didi portfolio create %s)", ErrNotFound, name, name)
+	}
 	p.FirstDate, p.LastDate = first.String, last.String
 	return p, err
 }
+
+// ErrNotFound is returned for a portfolio name that does not exist.
+var ErrNotFound = errors.New("portfolio: no such portfolio")
 
 // PortfoliosResult answers ListPortfolios.
 type PortfoliosResult struct {
@@ -258,9 +264,7 @@ type MovementsResult struct {
 // Movements lists the recorded movements, oldest first.
 func (s *Service) Movements(ctx context.Context, p MovementsParams) (*MovementsResult, error) {
 	pf, err := loadPortfolio(ctx, s.db, orDefault(p.Portfolio))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("portfolio: %q does not exist", orDefault(p.Portfolio))
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	where := `m.portfolio_id = ?`

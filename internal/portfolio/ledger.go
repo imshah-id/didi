@@ -21,8 +21,11 @@ type Flow struct {
 	Date       civil.Date `json:"date"`
 	Kind       string     `json:"kind"` // aporte | retirada
 	Amount     dec.Cents  `json:"amount"`
-	Implicit   bool       `json:"implicit"` // recorded by Didi to cover a purchase without balance
+	Implicit   bool       `json:"implicit"`          // recorded by Didi to cover a purchase without balance
+	InKind     bool       `json:"in_kind,omitempty"` // custody transfer valued at its recorded cost, not cash
 	MovementID *int64     `json:"movement_id,omitempty"`
+	EventID    *int64     `json:"event_id,omitempty"`
+	Reason     string     `json:"reason,omitempty"` // cash-mode 'none': which movement or event the flow stands for
 }
 
 // PendingFraction is the non-whole remainder of a stock event, until the
@@ -85,9 +88,11 @@ type PositionsResult struct {
 	TotalRealized        dec.Cents        `json:"total_realized"`
 	TotalIncomeEstimated dec.Cents        `json:"total_income_estimated"`
 	TotalIncomeRecorded  dec.Cents        `json:"total_income_recorded"`
-	Deposits             dec.Cents        `json:"deposits"`    // explicit + implicit
-	Withdrawals          dec.Cents        `json:"withdrawals"` // explicit
+	Deposits             dec.Cents        `json:"deposits"`    // cash: explicit + implicit
+	Withdrawals          dec.Cents        `json:"withdrawals"` // cash: explicit
 	ImplicitDeposits     dec.Cents        `json:"implicit_deposits"`
+	TransfersIn          dec.Cents        `json:"transfers_in"`  // in kind, at recorded cost
+	TransfersOut         dec.Cents        `json:"transfers_out"` // in kind, at the cost written off
 	Flows                []Flow           `json:"flows"`
 	EventsApplied        []int64          `json:"events_applied"`
 	Warnings             []string         `json:"warnings"`
@@ -149,8 +154,28 @@ type ledger struct {
 	order    []string
 	flows    []Flow
 	entries  []Entry
+	income   []IncomeItem
 	warnings []string
 	applied  []int64
+	generic  int // estimates of the generic CVM type provento_dinheiro
+}
+
+// finish adds the warnings that depend on the whole replay.
+func (l *ledger) finish() {
+	if l.generic > 0 {
+		l.warnings = append(l.warnings, fmt.Sprintf("%d income estimate(s) come from events of the generic type 'provento_dinheiro' (the CVM filing did not say dividend or JCP) and were credited GROSS; if they were JCP, the amount received was 15%%–17.5%% lower", l.generic))
+	}
+}
+
+// book is everything the replay needs, loaded once: the sorted items (movements,
+// stock events, income credits and com-date snapshots) and the dates of
+// recorded income that supersede estimates.
+type book struct {
+	items    []item
+	recorded map[string]bool // isin|date of provento_recebido
+	warnings []string
+	isins    []string
+	first    civil.Date // first active movement
 }
 
 type stockEv struct {
@@ -214,7 +239,29 @@ func (l *ledger) debit(amount int64, on civil.Date) {
 
 // replay rebuilds the book of a portfolio up to and including upTo.
 func replay(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*ledger, error) {
-	l := &ledger{pos: map[string]*posState{}}
+	bk, err := loadBook(ctx, q, pid, upTo)
+	if err != nil {
+		return nil, err
+	}
+	l := newLedger(bk)
+	for _, it := range bk.items {
+		if err := l.apply(it, bk.recorded); err != nil {
+			return nil, err
+		}
+	}
+	l.finish()
+	return l, nil
+}
+
+func newLedger(bk *book) *ledger {
+	return &ledger{pos: map[string]*posState{}, warnings: append([]string{}, bk.warnings...)}
+}
+
+// loadBook loads the active movements up to upTo, the confirmed events of
+// their ISINs, and sorts everything in application order: per date, stock
+// events (start of day), income credits, movements, com-date snapshots.
+func loadBook(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*book, error) {
+	bk := &book{recorded: map[string]bool{}}
 	rows, err := q.QueryContext(ctx, `SELECT `+movementCols+` FROM movements m WHERE m.portfolio_id = ? AND m.status = 'ativo' AND m.trade_date <= ? ORDER BY m.trade_date, m.id`, pid, upTo.String())
 	if err != nil {
 		return nil, err
@@ -233,41 +280,44 @@ func replay(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*
 		return nil, err
 	}
 	if len(movements) == 0 {
-		return l, nil
+		return bk, nil
 	}
+	bk.first = movements[0].TradeDate
 
 	isinSet := map[string]bool{}
-	recorded := map[string]bool{} // isin|date of provento_recebido
-	var items []item
 	for i := range movements {
 		m := &movements[i]
 		if m.ISIN != "" {
 			isinSet[m.ISIN] = true
 		}
 		if m.Type == TypeIncomeReceived {
-			recorded[m.ISIN+"|"+m.TradeDate.String()] = true
+			bk.recorded[m.ISIN+"|"+m.TradeDate.String()] = true
 		}
-		items = append(items, item{date: m.TradeDate, phase: 2, seq: m.ID, mv: m})
+		bk.items = append(bk.items, item{date: m.TradeDate, phase: 2, seq: m.ID, mv: m})
 	}
+	for is := range isinSet {
+		bk.isins = append(bk.isins, is)
+	}
+	sort.Strings(bk.isins)
 	stock, cashEvs, warnings, err := loadEvents(ctx, q, isinSet)
 	if err != nil {
 		return nil, err
 	}
-	l.warnings = append(l.warnings, warnings...)
+	bk.warnings = warnings
 	for i := range stock {
 		if !stock[i].exDate.After(upTo) {
-			items = append(items, item{date: stock[i].exDate, phase: 0, seq: stock[i].id, ev: &stock[i]})
+			bk.items = append(bk.items, item{date: stock[i].exDate, phase: 0, seq: stock[i].id, ev: &stock[i]})
 		}
 	}
 	for i := range cashEvs {
 		c := &cashEvs[i]
-		items = append(items, item{date: c.comDate, phase: 3, seq: c.id, snap: c})
+		bk.items = append(bk.items, item{date: c.comDate, phase: 3, seq: c.id, snap: c})
 		if !c.credit.After(upTo) {
-			items = append(items, item{date: c.credit, phase: 1, seq: c.id, cash: c})
+			bk.items = append(bk.items, item{date: c.credit, phase: 1, seq: c.id, cash: c})
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i], items[j]
+	sort.SliceStable(bk.items, func(i, j int) bool {
+		a, b := bk.items[i], bk.items[j]
 		if a.date != b.date {
 			return a.date.Before(b.date)
 		}
@@ -276,24 +326,45 @@ func replay(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*
 		}
 		return a.seq < b.seq
 	})
+	return bk, nil
+}
 
-	for _, it := range items {
-		switch {
-		case it.ev != nil:
-			l.applyStock(it.ev)
-		case it.snap != nil:
-			if p := l.pos[it.snap.isin]; p != nil {
-				p.comQty[it.snap.id] = p.qty
-			}
-		case it.cash != nil:
-			l.applyIncome(it.cash, recorded)
-		case it.mv != nil:
-			if err := l.applyMovement(it.mv); err != nil {
-				return nil, err
-			}
+// apply plays one item on the ledger.
+func (l *ledger) apply(it item, recorded map[string]bool) error {
+	switch {
+	case it.ev != nil:
+		l.applyStock(it.ev)
+	case it.snap != nil:
+		if p := l.pos[it.snap.isin]; p != nil {
+			p.comQty[it.snap.id] = p.qty
+		}
+	case it.cash != nil:
+		l.applyIncome(it.cash, recorded)
+	case it.mv != nil:
+		return l.applyMovement(it.mv)
+	}
+	return nil
+}
+
+// marketValue values the positions with the given closes (cents, with the
+// quotation factor) and returns the total and the total cost.
+func (l *ledger) marketValue(closes map[string]closeInfo) (mv, cost int64) {
+	for _, isin := range l.order {
+		p := l.pos[isin]
+		cost += p.cost
+		if p.qty <= 0 {
+			continue
+		}
+		if c, ok := closes[isin]; ok {
+			mv += roundDivBig(new(big.Int).Mul(big.NewInt(p.qty), big.NewInt(c.close)), big.NewInt(c.fatcot))
 		}
 	}
-	return l, nil
+	return mv, cost
+}
+
+type closeInfo struct {
+	close, fatcot int64
+	on            civil.Date
 }
 
 func loadEvents(ctx context.Context, q store.Querier, isins map[string]bool) ([]stockEv, []cashEv, []string, error) {
@@ -433,12 +504,10 @@ func (l *ledger) applyIncome(c *cashEv, recorded map[string]bool) {
 	if qty <= 0 {
 		return
 	}
-	if recorded[c.isin+"|"+c.credit.String()] {
-		return // the person recorded what actually arrived
-	}
 	// gross cents = qty × value / 1e9 (value is per unit at 1e11)
-	gross := new(big.Int).Mul(big.NewInt(qty), big.NewInt(c.value))
-	amount := roundDivBig(gross, big.NewInt(1_000_000_000))
+	grossBig := new(big.Int).Mul(big.NewInt(qty), big.NewInt(c.value))
+	gross := roundDivBig(grossBig, big.NewInt(1_000_000_000))
+	amount := gross
 	desc := fmt.Sprintf("%s estimado: %d × %s (bruto)", c.typ, qty, events.FormatValue(c.value))
 	if c.typ == events.TypeJCP {
 		bp := jcpWithholdingBP(c.credit)
@@ -451,9 +520,23 @@ func (l *ledger) applyIncome(c *cashEv, recorded map[string]bool) {
 	if amount <= 0 {
 		return
 	}
+	id := c.id
+	it := IncomeItem{Date: c.credit, ISIN: c.isin, CodNeg: p.codneg, Type: c.typ, EventID: &id, Quantity: qty, ComDate: c.comDate,
+		UnitValue: events.FormatValue(c.value), Gross: dec.Cents(gross), Withholding: dec.Cents(gross - amount), Net: dec.Cents(amount), Estimated: true, CreditedOn: c.creditSrc, Description: desc}
+	if recorded[c.isin+"|"+c.credit.String()] {
+		// The person recorded what actually arrived on this date: keep the
+		// estimate visible, but neither credited nor counted.
+		it.Superseded = true
+		it.Description += " — substituído pelo provento registrado na mesma data"
+		l.income = append(l.income, it)
+		return
+	}
 	l.cash += amount
 	p.incEst += amount
-	id := c.id
+	l.income = append(l.income, it)
+	if c.typ == events.TypeCash {
+		l.generic++
+	}
 	l.add(Entry{Date: c.credit, Kind: "income", Type: c.typ, EventID: &id, ISIN: c.isin, CodNeg: p.codneg, CashDelta: dec.Cents(amount), Estimated: true, Description: desc})
 }
 
@@ -489,15 +572,21 @@ func (l *ledger) applyMovement(m *Movement) error {
 			l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, ISIN: m.ISIN, CodNeg: p.codneg, QuantityDelta: -*m.Quantity, CashDelta: dec.Cents(proceeds),
 				Description: fmt.Sprintf("venda %d × %s − custos %s; custo baixado %s; resultado %s", *m.Quantity, *m.Price, m.Fees, dec.Cents(costOut), dec.Cents(proceeds-costOut))})
 		} else {
+			// An in-kind withdrawal: declared as a flow at the cost written
+			// off, so performance does not read it as a loss.
+			l.flows = append(l.flows, Flow{Date: m.TradeDate, Kind: TypeWithdrawal, Amount: dec.Cents(costOut), InKind: true, MovementID: &id})
 			l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, ISIN: m.ISIN, CodNeg: p.codneg, QuantityDelta: -*m.Quantity,
-				Description: fmt.Sprintf("transferência de saída %d; custo baixado %s", *m.Quantity, dec.Cents(costOut))})
+				Description: fmt.Sprintf("transferência de saída %d; custo baixado %s (fluxo em espécie)", *m.Quantity, dec.Cents(costOut))})
 		}
 	case TypeTransferIn:
 		p := l.state(m.ISIN, m.CodNeg)
 		p.qty += *m.Quantity
 		p.cost += int64(*m.Value)
+		if *m.Value > 0 {
+			l.flows = append(l.flows, Flow{Date: m.TradeDate, Kind: TypeDeposit, Amount: *m.Value, InKind: true, MovementID: &id})
+		}
 		l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, ISIN: m.ISIN, CodNeg: p.codneg, QuantityDelta: *m.Quantity,
-			Description: fmt.Sprintf("transferência de entrada %d ao custo %s", *m.Quantity, *m.Value)})
+			Description: fmt.Sprintf("transferência de entrada %d ao custo %s (fluxo em espécie)", *m.Quantity, *m.Value)})
 	case TypeFractionSale:
 		p := l.pos[m.ISIN]
 		idx := -1
@@ -521,6 +610,8 @@ func (l *ledger) applyMovement(m *Movement) error {
 		p := l.state(m.ISIN, m.CodNeg)
 		p.incRec += int64(*m.Value)
 		l.cash += int64(*m.Value)
+		l.income = append(l.income, IncomeItem{Date: m.TradeDate, ISIN: m.ISIN, CodNeg: p.codneg, Type: TypeIncomeReceived, MovementID: &id,
+			Gross: *m.Value, Net: *m.Value, CreditedOn: "recorded", Description: fmt.Sprintf("provento recebido %s (registrado)%s", *m.Value, noteSuffix(m.Note))})
 		l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, ISIN: m.ISIN, CodNeg: p.codneg, CashDelta: *m.Value,
 			Description: fmt.Sprintf("provento recebido %s (registrado)", *m.Value)})
 	case TypeDeposit:
@@ -551,9 +642,7 @@ func (l *ledger) noteFees(p *posState, m *Movement) {
 // Positions derives the positions of a portfolio on a date.
 func (s *Service) Positions(ctx context.Context, p PositionsParams) (*PositionsResult, error) {
 	pf, err := loadPortfolio(ctx, s.db, orDefault(p.Portfolio))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("portfolio: %q does not exist", orDefault(p.Portfolio))
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	at := p.At
@@ -577,12 +666,17 @@ func (s *Service) Positions(ctx context.Context, p PositionsParams) (*PositionsR
 		res.Warnings = []string{}
 	}
 	for _, f := range l.flows {
-		if f.Kind == TypeDeposit {
+		switch {
+		case f.InKind && f.Kind == TypeDeposit:
+			res.TransfersIn += f.Amount
+		case f.InKind:
+			res.TransfersOut += f.Amount
+		case f.Kind == TypeDeposit:
 			res.Deposits += f.Amount
 			if f.Implicit {
 				res.ImplicitDeposits += f.Amount
 			}
-		} else {
+		default:
 			res.Withdrawals += f.Amount
 		}
 	}
@@ -642,9 +736,7 @@ func (s *Service) Positions(ctx context.Context, p PositionsParams) (*PositionsR
 // Statement lists the book entries in a date range with the running cash.
 func (s *Service) Statement(ctx context.Context, p StatementParams) (*StatementResult, error) {
 	pf, err := loadPortfolio(ctx, s.db, orDefault(p.Portfolio))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("portfolio: %q does not exist", orDefault(p.Portfolio))
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	to := p.To
@@ -728,4 +820,23 @@ func deref(p *int64) any {
 		return nil
 	}
 	return *p
+}
+
+func noteSuffix(note string) string {
+	if strings.TrimSpace(note) == "" {
+		return ""
+	}
+	return ": " + strings.TrimSpace(note)
+}
+
+// prevTradeDate returns the last date in the base calendar before d (zero if none).
+func prevTradeDate(ctx context.Context, q store.Querier, d civil.Date) (civil.Date, error) {
+	var s sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT MAX(trade_date) FROM observations WHERE trade_date < ?`, d.String()).Scan(&s); err != nil {
+		return civil.Date{}, err
+	}
+	if !s.Valid {
+		return civil.Date{}, nil
+	}
+	return civil.Parse(s.String)
 }

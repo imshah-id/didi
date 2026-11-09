@@ -331,6 +331,9 @@ var Notes = []string{
 // ErrNoOverlap is returned when the legs share fewer than two dates.
 var ErrNoOverlap = errors.New("benchmarks: fewer than 2 common dates between asset and benchmark")
 
+// ErrNoRates is returned when a rate series (CDI, SELIC) is missing from the base.
+var ErrNoRates = errors.New("benchmarks: no rates in the base; run `didi rates update`")
+
 // Compare runs the comparison.
 func (s *Service) Compare(ctx context.Context, p CompareParams) (*Comparison, error) {
 	if p.CodNeg == "" {
@@ -348,24 +351,40 @@ func (s *Service) Compare(ctx context.Context, p CompareParams) (*Comparison, er
 	if err != nil {
 		return nil, err
 	}
-	aPts := toPoints(asset.Rolling)
 	assetLeg := Leg{Name: asset.Instrument.CodNeg, Kind: "instrument", Source: asset.Source, EventsUsed: asset.EventsUsed}
+	cmp, err := s.CompareSeries(ctx, assetLeg, toPoints(asset.Rolling), bench, p.From, p.To)
+	if err != nil {
+		return nil, err
+	}
+	cmp.Revision = asset.Revision
+	return cmp, nil
+}
 
+// CompareSeries compares any index-like series (an instrument, a portfolio's
+// TWR index) with a benchmark on their common dates. The caller fills
+// Revision. Dates in the series must be base trading dates for the alignment
+// to find them.
+func (s *Service) CompareSeries(ctx context.Context, assetLeg Leg, aPts []indicators.Point, benchmark string, from, to civil.Date) (*Comparison, error) {
+	bench := strings.ToUpper(strings.TrimSpace(benchmark))
+	if bench == "" {
+		bench = "BOVA11"
+	}
 	var bPts []indicators.Point
+	var err error
 	benchLeg := Leg{Name: bench}
 	switch bench {
 	case SeriesCDI, SeriesSelic:
 		benchLeg.Kind, benchLeg.Source = "rate_index", "rates"
 		benchLeg.Describes = bench + " accumulated from Banco Central daily rates"
-		bPts, err = s.RateIndex(ctx, bench, p.From, p.To)
+		bPts, err = s.RateIndex(ctx, bench, from, to)
 		if err != nil {
 			return nil, err
 		}
 		if len(bPts) == 0 {
-			return nil, fmt.Errorf("benchmarks: no %s rates in the base; run `didi update --rates`", bench)
+			return nil, fmt.Errorf("%w (%s)", ErrNoRates, bench)
 		}
 	default:
-		b, err := s.an.Compute(ctx, analytics.Params{CodNeg: bench, From: p.From, To: p.To, Rolling: true})
+		b, err := s.an.Compute(ctx, analytics.Params{CodNeg: bench, From: from, To: to, Rolling: true})
 		if err != nil {
 			return nil, fmt.Errorf("benchmark %s: %w", bench, err)
 		}
@@ -382,7 +401,7 @@ func (s *Service) Compare(ctx context.Context, p CompareParams) (*Comparison, er
 	}
 	assetLeg.Summary = indicators.Summarize(a, indicators.Params{})
 	benchLeg.Summary = indicators.Summarize(b, indicators.Params{})
-	cmp := &Comparison{Revision: asset.Revision, From: a[0].Date, To: a[len(a)-1].Date, Observations: len(a), Asset: assetLeg, Benchmark: benchLeg, Notes: Notes}
+	cmp := &Comparison{From: a[0].Date, To: a[len(a)-1].Date, Observations: len(a), Asset: assetLeg, Benchmark: benchLeg, Notes: Notes}
 	cmp.ExcessReturn = assetLeg.Summary.TotalReturn - benchLeg.Summary.TotalReturn
 	cmp.RelativeReturn = (1+assetLeg.Summary.TotalReturn)/(1+benchLeg.Summary.TotalReturn) - 1
 	cmp.ExcessCAGR = assetLeg.Summary.CAGR - benchLeg.Summary.CAGR
