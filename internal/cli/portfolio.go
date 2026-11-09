@@ -27,15 +27,19 @@ Usage: didi portfolio <subcommand> [flags]   (every subcommand takes --portfolio
       add provento_recebido TICKER --value V                 what actually arrived (replaces the estimate of that date)
       add aporte|retirada VALUE                              explicit cash flow
   cancel ID --reason R                                      nothing is deleted; the book is replayed without it
-  import FILE.csv [--reason R]                              columns: date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
+  import FILE [--format didi|b3] [--reason R]               didi: csv with date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
+                                                            b3: trading extract of the B3 investor area (xlsx or csv), compra/venda only, no fees
   movements [--from D] [--to D] [--all]                     recorded movements (raw)
   positions [--at D]                                        positions, average cost, valuation, cash, flows
   statement [--from D] [--to D]                             movements, applied events, income and flows with running cash
   income [--from D] [--to D] [--by month|type|isin]         distributions: estimated (events × position) and recorded, gross/IRRF/net
   performance [--from D] [--to D] [--benchmark CDI|BOVA11] [--real] [--rolling] [--cash-mode implicit|none]
                                                             TWR, MWR, CAGR, volatility, drawdown, result components; vs benchmark; IPCA-deflated
+  sales [--year Y | --from D --to D]                        sales by month and asset class with the realized result (input for tax work, not tax)
+  classes                                                   asset class of every ISIN in the book: rule (especi × BDI history) or override
+  class TICKER|ISIN [CLASS] [--note N] [--unset]            show, fix (acao|unit|bdr|fii|fiagro|etf|cota|direito|recibo|bonus|desconhecida) or unfix a class
 
---json everywhere; --csv for positions, statement, income and performance --rolling.
+--json everywhere; --csv for positions, statement, income, sales, classes and performance --rolling.
 `
 
 func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
@@ -104,12 +108,13 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 		fs := a.flags("portfolio import")
 		name := fs.String("portfolio", "", "portfolio name (default principal)")
 		reason := fs.String("reason", "", "where the file comes from (audit trail)")
+		format := fs.String("format", portfolio.FormatDidi, "didi (csv of PRD-F11 §6.2) | b3 (trading extract of the B3 investor area, xlsx or csv)")
 		pos, ok := a.parse(fs, rest)
 		if !ok || len(pos) != 1 {
-			fmt.Fprintln(a.stderr, "usage: didi portfolio import FILE.csv [--portfolio P] [--reason R]")
+			fmt.Fprintln(a.stderr, "usage: didi portfolio import FILE [--format didi|b3] [--portfolio P] [--reason R]")
 			return 2
 		}
-		res, err := pf.ImportCSV(ctx, *name, pos[0], *reason)
+		res, err := pf.Import(ctx, portfolio.ImportParams{Portfolio: *name, Path: pos[0], Format: *format, Reason: *reason})
 		if err != nil {
 			return a.fail(err)
 		}
@@ -117,7 +122,13 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 			a.emit(res)
 			return 0
 		}
-		fmt.Fprintf(a.stdout, "%s %s → %s: %d line(s) · %d movement(s) created · %d duplicate(s) · base revision %d\n", res.Status, res.FileName, res.Portfolio, res.Lines, res.Created, res.Duplicates, res.Revision)
+		fmt.Fprintf(a.stdout, "%s %s (%s) → %s: %d line(s) · %d movement(s) created · %d duplicate(s) · %d skipped · base revision %d\n", res.Status, res.FileName, res.Format, res.Portfolio, res.Lines, res.Created, res.Duplicates, res.Skipped, res.Revision)
+		for _, s := range res.Skipped_ {
+			fmt.Fprintln(a.stdout, "skipped:", s)
+		}
+		for _, w := range res.Warnings {
+			fmt.Fprintln(a.stdout, "warning:", w)
+		}
 		return 0
 	case "movements":
 		fs := a.flags("portfolio movements")
@@ -160,6 +171,63 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 		return a.portfolioIncome(ctx, pf, rest)
 	case "performance":
 		return a.portfolioPerformance(ctx, pf, rest)
+	case "sales":
+		return a.portfolioSales(ctx, pf, rest)
+	case "classes":
+		fs := a.flags("portfolio classes")
+		name := fs.String("portfolio", "", "portfolio name")
+		if _, ok := a.parse(fs, rest); !ok {
+			return 2
+		}
+		res, err := pf.Classes(ctx, *name)
+		if err != nil {
+			return a.fail(err)
+		}
+		if a.json {
+			a.emit(res)
+			return 0
+		}
+		if a.csv {
+			return a.writeCSV(csvout.Classes(res.Classes))
+		}
+		fmt.Fprintf(a.stdout, "portfolio %s · %d instrument(s) · revision %d\n", res.Portfolio.Name, len(res.Classes), res.Revision)
+		a.printClasses(res.Classes)
+		for _, w := range res.Warnings {
+			fmt.Fprintln(a.stdout, "warning:", w)
+		}
+		fmt.Fprintln(a.stdout, "class by especi × BDI history (PRD-F11 §10.1); 'cota' is indeterminate in the base — fix with: didi portfolio class TICKER fii|fiagro|etf; input for tax work, not a tax computation (ADR-0002)")
+		return 0
+	case "class":
+		fs := a.flags("portfolio class")
+		note := fs.String("note", "", "why (kept with the override)")
+		unset := fs.Bool("unset", false, "remove the override")
+		pos, ok := a.parse(fs, rest)
+		if !ok || len(pos) < 1 || len(pos) > 2 {
+			fmt.Fprintln(a.stderr, "usage: didi portfolio class TICKER|ISIN [CLASS] [--note N] [--unset]")
+			return 2
+		}
+		var ac *portfolio.AssetClass
+		var err error
+		switch {
+		case *unset:
+			ac, err = pf.UnsetClass(ctx, pos[0])
+		case len(pos) == 2:
+			ac, err = pf.SetClass(ctx, pos[0], pos[1], *note)
+		default:
+			ac, err = pf.ClassOf(ctx, pos[0])
+		}
+		if err != nil {
+			return a.fail(err)
+		}
+		if a.json {
+			a.emit(ac)
+			return 0
+		}
+		a.printClasses([]portfolio.AssetClass{*ac})
+		if ac.Warning != "" {
+			fmt.Fprintln(a.stdout, "warning:", ac.Warning)
+		}
+		return 0
 	case "-h", "--help", "help":
 		fmt.Fprint(a.stdout, portfolioUsage)
 		return 0
@@ -455,6 +523,91 @@ func (a *app) portfolioPerformance(ctx context.Context, pf *portfolio.Service, a
 		tw.Flush()
 	}
 	fmt.Fprintln(a.stdout, "TWR: flows at the start of the day; MWR: annual XIRR; cash at 0%; estimated income and implicit deposits declared; not a recommendation (ADR-0001), not a tax computation (ADR-0002)")
+	for _, w := range res.Warnings {
+		fmt.Fprintln(a.stdout, "warning:", w)
+	}
+	return 0
+}
+
+func (a *app) printClasses(items []portfolio.AssetClass) {
+	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TICKER\tISIN\tCLASS\tSOURCE\tTOKENS\tBDIS\tRULE")
+	for _, c := range items {
+		rule := c.Rule
+		if c.Source == portfolio.ClassSourceOverride {
+			rule = fmt.Sprintf("override (rule says %s)", c.RuleClass)
+			if c.Note != "" {
+				rule += ": " + c.Note
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.CodNeg, c.ISIN, c.Class, c.Source, strings.Join(c.Tokens, " "), strings.Join(c.BDIs, " "), rule)
+	}
+	tw.Flush()
+}
+
+func (a *app) portfolioSales(ctx context.Context, pf *portfolio.Service, args []string) int {
+	fs := a.flags("portfolio sales")
+	name := fs.String("portfolio", "", "portfolio name")
+	year := fs.Int("year", 0, "calendar year (alternative to --from/--to)")
+	from := fs.String("from", "", "first trade date")
+	to := fs.String("to", "", "last trade date (default: last observation in the base)")
+	if _, ok := a.parse(fs, args); !ok {
+		return 2
+	}
+	p := portfolio.SalesParams{Portfolio: *name, Year: *year}
+	var err error
+	if p.From, err = optDate(*from); err != nil {
+		return a.fail(err)
+	}
+	if p.To, err = optDate(*to); err != nil {
+		return a.fail(err)
+	}
+	res, err := pf.Sales(ctx, p)
+	if err != nil {
+		return a.fail(err)
+	}
+	if a.json {
+		a.emit(res)
+		return 0
+	}
+	if a.csv {
+		return a.writeCSV(csvout.Sales(res.Items))
+	}
+	fmt.Fprintf(a.stdout, "portfolio %s · sales %s → %s · revision %d\n", res.Portfolio.Name, res.From, res.To, res.Revision)
+	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "DATE\tTICKER\tCLASS\tTYPE\tQTY\tPRICE\tGROSS\tFEES\tNET\tCOST\tRESULT")
+	for _, it := range res.Items {
+		qty := strconv.FormatInt(it.Quantity, 10)
+		if it.Type == portfolio.TypeFractionSale {
+			qty = it.FractionQty
+		}
+		cls := it.Class
+		if it.ClassSource == portfolio.ClassSourceOverride {
+			cls += "*"
+		}
+		fees := it.Fees.String()
+		if !it.FeesInformed {
+			fees += "?"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", it.Date, it.CodNeg, cls, it.Type, qty, cents(it.Price), it.Gross, fees, it.Net, it.Cost, it.Result)
+	}
+	tw.Flush()
+	if len(res.Months) > 0 {
+		fmt.Fprintln(a.stdout, "\nby month and class:")
+		tw = tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "MONTH\tCLASS\tSALES\tGROSS\tFEES\tNET\tCOST\tRESULT")
+		for _, m := range res.Months {
+			for _, g := range m.Classes {
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", m.Month, g.Class, g.Sales, g.Gross, g.Fees, g.Net, g.Cost, g.Result)
+			}
+			if len(m.Classes) > 1 {
+				fmt.Fprintf(tw, "%s\t(all)\t%d\t%s\t%s\t%s\t%s\t%s\n", m.Month, m.Sales, m.Gross, m.Fees, m.Net, m.Cost, m.Result)
+			}
+		}
+		tw.Flush()
+	}
+	fmt.Fprintf(a.stdout, "total: %d sale(s) · gross %s · fees %s · net %s · cost %s · result %s\n", len(res.Items), res.TotalGross, res.TotalFees, res.TotalNet, res.TotalCost, res.TotalResult)
+	fmt.Fprintln(a.stdout, "* = class fixed by you; ? = fees not informed (never estimated). Input for your own tax work, not a tax computation (ADR-0002)")
 	for _, w := range res.Warnings {
 		fmt.Fprintln(a.stdout, "warning:", w)
 	}

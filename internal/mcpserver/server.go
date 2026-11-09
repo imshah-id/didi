@@ -375,6 +375,25 @@ func addPortfolioTools(s *mcp.Server, pf *portfolio.Service, readOnly *mcp.ToolA
 		out, err := pf.Statement(ctx, p)
 		return nil, out, err
 	})
+
+	addTool(s, &mcp.Tool{
+		Name:        "get_portfolio_sales",
+		Title:       "Get portfolio sales by month and class",
+		Annotations: readOnly,
+		Description: "Sales of a portfolio in a window (year, or from/to), one item per sale with gross, fees as informed, net, average cost written off and realized result, summed by month and by asset class (acao, unit, bdr, fii, fiagro, etf, cota, direito, recibo, bonus, desconhecida). " +
+			"This is an INPUT for the person's own tax work, NOT a tax computation: Didi does not know totals across brokers, exemptions, loss carry-forward or day-trade rules (ADR-0002). Classes come from the especi/BDI history of the ISIN unless the person fixed them (class_source=override); 'cota' means the base cannot tell FII, Fiagro and ETF apart. " + PortfolioCaveat + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in pfSalesIn) (*mcp.CallToolResult, *portfolio.SalesResult, error) {
+		p := portfolio.SalesParams{Portfolio: in.Portfolio, Year: in.Year}
+		var err error
+		if p.From, err = optDate(in.From, "from"); err != nil {
+			return nil, nil, err
+		}
+		if p.To, err = optDate(in.To, "to"); err != nil {
+			return nil, nil, err
+		}
+		out, err := pf.Sales(ctx, p)
+		return nil, out, err
+	})
 }
 
 // Run serves over stdio until ctx is cancelled or the client disconnects.
@@ -504,6 +523,13 @@ type pfIncomeIn struct {
 	From      string `json:"from,omitempty" jsonschema:"Credit date >= YYYY-MM-DD."`
 	To        string `json:"to,omitempty" jsonschema:"Credit date <= YYYY-MM-DD; empty = last observation in the base."`
 	By        string `json:"by,omitempty" jsonschema:"Grouping: month, type or isin; empty = items only."`
+}
+
+type pfSalesIn struct {
+	Portfolio string `json:"portfolio,omitempty" jsonschema:"Portfolio name; empty = principal."`
+	Year      int    `json:"year,omitempty" jsonschema:"Calendar year; alternative to from/to."`
+	From      string `json:"from,omitempty" jsonschema:"Trade date >= YYYY-MM-DD."`
+	To        string `json:"to,omitempty" jsonschema:"Trade date <= YYYY-MM-DD; empty = last observation in the base."`
 }
 
 type pfStatementIn struct {

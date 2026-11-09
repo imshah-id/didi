@@ -155,6 +155,7 @@ type ledger struct {
 	flows    []Flow
 	entries  []Entry
 	income   []IncomeItem
+	sales    []SaleItem
 	warnings []string
 	applied  []int64
 	generic  int // estimates of the generic CVM type provento_dinheiro
@@ -569,6 +570,9 @@ func (l *ledger) applyMovement(m *Movement) error {
 			p.realized += proceeds - costOut
 			l.cash += proceeds
 			l.noteFees(p, m)
+			price := *m.Price
+			l.sales = append(l.sales, SaleItem{Date: m.TradeDate, ISIN: m.ISIN, CodNeg: p.codneg, Type: TypeSell, MovementID: id, Quantity: *m.Quantity, Price: &price,
+				Gross: dec.Cents(*m.Quantity * int64(*m.Price)), Fees: m.Fees, Net: dec.Cents(proceeds), Cost: dec.Cents(costOut), Result: dec.Cents(proceeds - costOut), FeesInformed: m.Fees > 0, Account: m.Account})
 			l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, ISIN: m.ISIN, CodNeg: p.codneg, QuantityDelta: -*m.Quantity, CashDelta: dec.Cents(proceeds),
 				Description: fmt.Sprintf("venda %d × %s − custos %s; custo baixado %s; resultado %s", *m.Quantity, *m.Price, m.Fees, dec.Cents(costOut), dec.Cents(proceeds-costOut))})
 		} else {
@@ -604,6 +608,8 @@ func (l *ledger) applyMovement(m *Movement) error {
 		p.fractions = append(p.fractions[:idx:idx], p.fractions[idx+1:]...)
 		p.realized += int64(*m.Value) - int64(f.Cost)
 		l.cash += int64(*m.Value)
+		l.sales = append(l.sales, SaleItem{Date: m.TradeDate, ISIN: m.ISIN, CodNeg: p.codneg, Type: TypeFractionSale, MovementID: id, EventID: m.EventID, FractionQty: f.Quantity,
+			Gross: *m.Value, Net: *m.Value, Cost: f.Cost, Result: *m.Value - f.Cost, FeesInformed: true, Account: m.Account})
 		l.add(Entry{Date: m.TradeDate, Kind: "movement", Type: m.Type, MovementID: &id, EventID: m.EventID, ISIN: m.ISIN, CodNeg: p.codneg, CashDelta: *m.Value,
 			Description: fmt.Sprintf("venda de fração %s (evento #%d) por %s; custo %s", f.Quantity, f.EventID, *m.Value, f.Cost)})
 	case TypeIncomeReceived:

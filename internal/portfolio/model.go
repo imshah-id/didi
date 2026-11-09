@@ -46,6 +46,7 @@ const (
 
 	SourceManual = "manual"
 	SourceCSV    = "csv"
+	SourceB3     = "b3_extrato" // trading extract of the B3 investor area
 
 	// DefaultPortfolio is created on first use and assumed when no name is given.
 	DefaultPortfolio = "principal"

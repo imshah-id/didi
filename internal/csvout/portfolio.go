@@ -2,6 +2,7 @@ package csvout
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/types/dec"
@@ -49,6 +50,25 @@ func Performance(rows []portfolio.PerformanceRow) Table {
 	t := Table{Header: []string{"date", "market_value", "cash", "value", "flow", "return", "index", "drawdown"}}
 	for _, r := range rows {
 		t.Rows = append(t.Rows, []string{r.Date.String(), r.MarketValue.String(), r.Cash.String(), r.Value.String(), r.Flow.String(), pf(r.Return), f(r.Index), f(r.Drawdown)})
+	}
+	return t
+}
+
+// Sales renders the sale items of the sales report.
+func Sales(items []portfolio.SaleItem) Table {
+	t := Table{Header: []string{"date", "isin", "codneg", "class", "class_source", "type", "movement_id", "event_id", "quantity", "fraction_quantity", "price", "gross", "fees", "net", "cost", "result", "fees_informed", "account"}}
+	for _, x := range items {
+		t.Rows = append(t.Rows, []string{x.Date.String(), x.ISIN, x.CodNeg, x.Class, x.ClassSource, x.Type, strconv.FormatInt(x.MovementID, 10), pi(x.EventID), strconv.FormatInt(x.Quantity, 10), x.FractionQty,
+			pc(x.Price), x.Gross.String(), x.Fees.String(), x.Net.String(), x.Cost.String(), x.Result.String(), strconv.FormatBool(x.FeesInformed), x.Account})
+	}
+	return t
+}
+
+// Classes renders asset classes.
+func Classes(items []portfolio.AssetClass) Table {
+	t := Table{Header: []string{"isin", "codneg", "class", "source", "rule_class", "rule", "tokens", "bdis", "note", "warning"}}
+	for _, x := range items {
+		t.Rows = append(t.Rows, []string{x.ISIN, x.CodNeg, x.Class, x.Source, x.RuleClass, x.Rule, strings.Join(x.Tokens, " "), strings.Join(x.BDIs, " "), x.Note, x.Warning})
 	}
 	return t
 }

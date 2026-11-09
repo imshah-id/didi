@@ -259,6 +259,8 @@ didi portfolio statement --from 2024-01-01
 didi portfolio income --from 2024-01-01 [--by month|type|isin]
 didi portfolio performance --from 2024-01-01 [--benchmark CDI|BOVA11] [--real] [--rolling]
 didi portfolio sales --year 2024                        # vendas por mês e classe, resultado realizado
+didi portfolio classes                                  # classe de cada ISIN do livro (regra ou override)
+didi portfolio class XBIT11 etf --note "prospecto"      # fixa a classe de uma cota indeterminada; --unset desfaz
 ```
 
 `--portfolio` global ao subcomando; `--json`, `--csv`, `--locale` como
@@ -382,6 +384,53 @@ Decisões tomadas na implementação, dentro dos defaults:
 
 Fora da F11.2: tabela de classes, extrato B3 e `sales` (F11.3).
 
+### 7.3 F11.3 — entregue em 09/11/2026
+
+- **Extrato B3** (`import --format b3`): xlsx (leitor mínimo em
+  `internal/xlsx`, só stdlib: sharedStrings, inlineStr, números, datas
+  seriais) ou csv `;`. Colunas casadas sem acento/caixa: `Data do Negócio`,
+  `Tipo de Movimentação`, `Mercado`, `Prazo/Vencimento`, `Instituição`,
+  `Código de Negociação`, `Quantidade`, `Preço`, `Valor`. **Nenhum arquivo
+  real estava disponível na implementação**: o layout veio da documentação
+  pública e de exportações conhecidas; a primeira importação real confirma ou
+  falha com a lista das colunas desconhecidas (risco #2, nunca adivinhar).
+- Só `Compra`/`Venda` nos mercados **à vista** e **fracionário** entram
+  (`PETR4F` resolve pelo ISIN do lote padrão; nota `mercado fracionário`).
+  Linhas de outros mercados (opções, termo) são **puladas e listadas**
+  (`skipped_lines`), não rejeitam o arquivo; tipo desconhecido rejeita.
+  `Instituição` vira `account`; `Valor` só confere `quantidade × preço`
+  (aviso se divergir). Sem custos: aviso fixo, `fees_informed=false`.
+- Extrato de **Movimentação** (`Entrada/Saída`, `Movimentação`, `Produto`)
+  é reconhecido e recusado com mensagem; fica como candidato a fatia
+  futura (traria `provento_recebido` e transferências, mas duplica eventos
+  que a base já aplica — precisa de regra de conciliação antes).
+- Origem `b3_extrato`, `kind=portfolio_b3` nos imports; mesma
+  idempotência (SHA-256 → `noop`) e dedup por (carteira, data, tipo, ISIN,
+  quantidade, preço) da F11.1, então extratos de períodos sobrepostos podem
+  ser importados em sequência.
+- **Tabela de classes** (§10.1) em `internal/portfolio/classes.go`, com
+  teste sobre os pares e os casos nomeados. Reconferida contra a base de
+  06/11/2026 antes de codificar: mesmos tokens × BDIs; 61 cotas novas no 14;
+  VHFA11 (13 → 12 → 14) = `fii` pela precedência. Override manual em
+  **schema v5** (`asset_classes`: isin, classe, nota, revisão) — fato
+  declarado pela pessoa, não valor derivado, por isso persistido; bump de
+  revisão porque `sales` depende dele. `didi portfolio classes` lista os
+  ISINs do livro com fonte (`rule`/`override`), tokens, BDIs e regra; `didi
+  portfolio class TICKER [CLASSE] [--note] [--unset]` consulta, fixa e
+  desfaz. Achado: os exemplos de ETF de renda fixa citados no §10.1
+  (IMAB11, B5P211) **não existem na base**; o aviso de `etf` ficou genérico.
+- **`sales`** (`--year` ou `--from/--to`): um item por `venda` e
+  `venda_fracao` gravado pelo próprio replay (bruto, custos informados,
+  líquido, custo médio baixado, resultado), somado por mês e por classe e
+  no total; `classes` dos ISINs vendidos na resposta; avisos de `cota`,
+  `etf` e `desconhecida`; `notes` dizem que é insumo, não imposto. O
+  realizado do período bate com `positions`.
+- Portas: tool MCP `get_portfolio_sales` (16 tools, mesmos avisos), rotas
+  `GET /v1/portfolio/sales` e `/v1/portfolio/classes` (csv em ambas),
+  `pkg/didi` (`ImportPortfolio`, `PortfolioSales`, `PortfolioClasses`,
+  `AssetClassOf`, `SetAssetClass`, `UnsetAssetClass`); `ImportPortfolioCSV`
+  mantido.
+
 ## 8. Aceite
 
 | Cenário | Verificável |
@@ -413,7 +462,7 @@ aberta), alocação-alvo e rebalanceamento sugerido (ADR-0001).
 | 4 | Bonificação sem valor atribuído no evento | Custo zero com aviso + movimentação manual de ajuste | Não |
 | 5 | Privacidade: a carteira passa a existir no mesmo arquivo que vai para o MCP e para a API HTTP | `--no-portfolio` no MCP; HTTP já é só loopback; documentar | Não |
 | 6 | Imposto é a próxima pergunta natural ("quanto devo de DARF?") | Fora desta fase; se vier, ADR própria antes de código | — |
-| 7 | **Tabela de classes** (`especi` × `codbdi` → classe) não existia em nenhum documento | Fixada abaixo a partir dos pares reais da base em 08/11/2026; confirmar na F11.3 | F11.3 (relatório de vendas), não F11.1 |
+| 7 | **Tabela de classes** (`especi` × `codbdi` → classe) não existia em nenhum documento | Fixada abaixo a partir dos pares reais da base em 08/11/2026; **reconferida e implementada em 09/11/2026** (F11.3, §7.3) | Resolvida |
 | 8 | Alíquota de IRRF do JCP muda por lei | Tabela datada no código com teste por data; `notes` cita a vigência usada | Não |
 
 Nenhuma bloqueia o início da F11.1.
@@ -460,8 +509,11 @@ histórico declarado. Nenhum ETF conhecido é afetado: ETF nunca aparece em
 12 ou 13. Um ISIN que, fora de `CI`, caia em mais de uma classe é
 `desconhecida` com aviso. A tabela vive em código com teste sobre estes
 pares e sobre os casos XPCA11, BTRA11, ESUD11, VHFA11 e BBDC10; novo tipo
-na fonte cai em `desconhecida` até ser classificado aqui. **Reconferir na
-F11.3** contra a base do dia: a B3 pode mover BDIs de novo.
+na fonte cai em `desconhecida` até ser classificado aqui. **Reconferida em
+09/11/2026** contra a base de 06/11/2026 (mesmos pares; 61 cotas novas no
+BDI 14) e implementada em `internal/portfolio/classes.go` (§7.3); o
+override manual vive em `asset_classes` (schema v5). A B3 pode mover BDIs
+de novo: `didi portfolio classes` mostra os BDIs vistos por ISIN.
 
 ## 11. Decisões que merecem ADR
 

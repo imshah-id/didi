@@ -91,7 +91,15 @@ type (
 	PerformanceRow    = portfolio.PerformanceRow
 	Flow              = portfolio.Flow
 	CSVImportResult   = portfolio.CSVImportResult
+	ImportParams      = portfolio.ImportParams
 	PortfolioSummary  = portfolio.BookSummary
+	SalesParams       = portfolio.SalesParams
+	SalesResult       = portfolio.SalesResult
+	SaleItem          = portfolio.SaleItem
+	SalesMonth        = portfolio.SalesMonth
+	SalesGroup        = portfolio.SalesGroup
+	AssetClass        = portfolio.AssetClass
+	ClassesResult     = portfolio.ClassesResult
 )
 
 // Movement types and cash modes of the portfolio (PRD-F11 §3.2, §10).
@@ -108,6 +116,21 @@ const (
 
 	CashModeImplicit = portfolio.CashModeImplicit
 	CashModeNone     = portfolio.CashModeNone
+
+	ImportFormatDidi = portfolio.FormatDidi
+	ImportFormatB3   = portfolio.FormatB3
+
+	ClassAcao    = portfolio.ClassAcao
+	ClassUnit    = portfolio.ClassUnit
+	ClassBDR     = portfolio.ClassBDR
+	ClassFII     = portfolio.ClassFII
+	ClassFiagro  = portfolio.ClassFiagro
+	ClassETF     = portfolio.ClassETF
+	ClassCota    = portfolio.ClassCota
+	ClassDireito = portfolio.ClassDireito
+	ClassRecibo  = portfolio.ClassRecibo
+	ClassBonus   = portfolio.ClassBonus
+	ClassUnknown = portfolio.ClassUnknown
 )
 
 // Sentinel errors.
@@ -298,4 +321,36 @@ func (c *Client) PortfolioIncome(ctx context.Context, p IncomeParams) (*IncomeRe
 // optionally against a benchmark and deflated by the IPCA.
 func (c *Client) PortfolioPerformance(ctx context.Context, p PerformanceParams) (*PerformanceResult, error) {
 	return c.pf.Performance(ctx, p)
+}
+
+// ImportPortfolio imports movements from a file in the Didi CSV format or
+// from the B3 trading extract (ImportFormatB3); atomic, idempotent by SHA-256.
+func (c *Client) ImportPortfolio(ctx context.Context, p ImportParams) (*CSVImportResult, error) {
+	return c.pf.Import(ctx, p)
+}
+
+// PortfolioSales lists the sales of a window by month and asset class with
+// the realized result: an input for tax work, not a tax computation.
+func (c *Client) PortfolioSales(ctx context.Context, p SalesParams) (*SalesResult, error) {
+	return c.pf.Sales(ctx, p)
+}
+
+// PortfolioClasses classifies every ISIN in the book (rule or override).
+func (c *Client) PortfolioClasses(ctx context.Context, portfolioName string) (*ClassesResult, error) {
+	return c.pf.Classes(ctx, portfolioName)
+}
+
+// AssetClassOf classifies one instrument (ticker or ISIN).
+func (c *Client) AssetClassOf(ctx context.Context, tickerOrISIN string) (*AssetClass, error) {
+	return c.pf.ClassOf(ctx, tickerOrISIN)
+}
+
+// SetAssetClass fixes the class of an instrument; UnsetAssetClass removes the override.
+func (c *Client) SetAssetClass(ctx context.Context, tickerOrISIN, class, note string) (*AssetClass, error) {
+	return c.pf.SetClass(ctx, tickerOrISIN, class, note)
+}
+
+// UnsetAssetClass removes a class override, returning the class the rule gives.
+func (c *Client) UnsetAssetClass(ctx context.Context, tickerOrISIN string) (*AssetClass, error) {
+	return c.pf.UnsetClass(ctx, tickerOrISIN)
 }

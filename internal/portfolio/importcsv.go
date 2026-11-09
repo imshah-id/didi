@@ -19,35 +19,83 @@ import (
 	"github.com/phbpx/didi/internal/types/dec"
 )
 
-// CSVImportResult summarises one movements import (RF-31).
+// Import formats (RF-31, RF-32).
+const (
+	FormatDidi = "didi" // the CSV of PRD-F11 §6.2
+	FormatB3   = "b3"   // the trading extract of the B3 investor area (xlsx or csv)
+)
+
+// ImportParams describe one movements import.
+type ImportParams struct {
+	Portfolio string // name; default principal
+	Path      string
+	Format    string // didi (default) | b3
+	Reason    string // audit trail
+}
+
+// CSVImportResult summarises one movements import (RF-31, RF-32).
 type CSVImportResult struct {
-	ImportID   int64  `json:"import_id"`
-	Status     string `json:"status"` // completed | noop
-	FileName   string `json:"file_name"`
-	SHA256     string `json:"sha256"`
-	Portfolio  string `json:"portfolio"`
-	Lines      int    `json:"lines"`
-	Created    int    `json:"created"`
-	Duplicates int    `json:"duplicates"` // same portfolio, date, type, ISIN, quantity, price and value already recorded
-	Revision   int64  `json:"revision"`
-	Note       string `json:"note,omitempty"`
+	ImportID   int64    `json:"import_id"`
+	Status     string   `json:"status"` // completed | noop
+	Format     string   `json:"format"`
+	FileName   string   `json:"file_name"`
+	SHA256     string   `json:"sha256"`
+	Portfolio  string   `json:"portfolio"`
+	Lines      int      `json:"lines"`
+	Created    int      `json:"created"`
+	Duplicates int      `json:"duplicates"` // same portfolio, date, type, ISIN, quantity, price and value already recorded
+	Skipped    int      `json:"skipped"`    // lines outside the model (other markets), listed in skipped_lines
+	Skipped_   []string `json:"skipped_lines,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
+	Revision   int64    `json:"revision"`
+	Note       string   `json:"note,omitempty"`
 }
 
 // CSV columns of the Didi format (PRD-F11 §6.2). Header names are
 // case-insensitive; either isin or codneg identifies the instrument.
 var csvColumns = []string{"date", "type", "isin", "codneg", "quantity", "price", "fees", "value", "account", "note", "event_id"}
 
-const importKind = "portfolio_csv"
+// parsedRow is one movement read from a file, with its line for messages.
+type parsedRow struct {
+	line int
+	n    NewMovement
+}
 
-// ImportCSV records movements from a CSV file into a portfolio. The whole
-// file is parsed and validated first, then written in one transaction and
-// replayed: one bad line, or a sale above the position, rejects the file.
-// Identical content is a recorded no-op. Lines equal to a movement already
-// in the base (same portfolio, date, type, ISIN, quantity, price, value) are
-// counted as duplicates and skipped; two equal lines inside the same file
-// are both recorded (two fills of the same order).
+// parsedFile is what a format adapter returns.
+type parsedFile struct {
+	rows     []parsedRow
+	skipped  []string // "line N: why" for lines the model does not cover
+	warnings []string
+}
+
+// ImportCSV imports a file in the Didi format (kept for callers of F11.1).
 func (s *Service) ImportCSV(ctx context.Context, portfolioName, path, reason string) (*CSVImportResult, error) {
-	abs, err := filepath.Abs(path)
+	return s.Import(ctx, ImportParams{Portfolio: portfolioName, Path: path, Format: FormatDidi, Reason: reason})
+}
+
+// Import records movements from a file into a portfolio. The whole file is
+// parsed and validated first, then written in one transaction and replayed:
+// one bad line, or a sale above the position, rejects the file. Identical
+// content is a recorded no-op. Lines equal to a movement already in the base
+// (same portfolio, date, type, ISIN, quantity, price, value) are counted as
+// duplicates and skipped — so overlapping extracts can be imported in
+// sequence; two equal lines inside the same file are both recorded (two
+// fills of the same order).
+func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult, error) {
+	format := strings.ToLower(strings.TrimSpace(p.Format))
+	if format == "" {
+		format = FormatDidi
+	}
+	var kind, source string
+	switch format {
+	case FormatDidi:
+		kind, source = "portfolio_csv", SourceCSV
+	case FormatB3:
+		kind, source = "portfolio_b3", SourceB3
+	default:
+		return nil, fmt.Errorf("portfolio: unknown import format %q (accepted: %s, %s)", p.Format, FormatDidi, FormatB3)
+	}
+	abs, err := filepath.Abs(p.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -57,17 +105,17 @@ func (s *Service) ImportCSV(ctx context.Context, portfolioName, path, reason str
 	}
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
-	res := &CSVImportResult{FileName: filepath.Base(abs), SHA256: sha, Portfolio: orDefault(portfolioName)}
+	res := &CSVImportResult{Format: format, FileName: filepath.Base(abs), SHA256: sha, Portfolio: orDefault(p.Portfolio)}
 
 	var prev int64
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM imports WHERE sha256 = ? AND status = 'completed' AND kind = ? ORDER BY id DESC LIMIT 1`, sha, importKind).Scan(&prev)
+	err = s.db.QueryRowContext(ctx, `SELECT id FROM imports WHERE sha256 = ? AND status = 'completed' AND kind = ? ORDER BY id DESC LIMIT 1`, sha, kind).Scan(&prev)
 	if err == nil {
 		res.Status = "noop"
 		res.Note = fmt.Sprintf("identical file already imported as #%d", prev)
 		res.Revision, _ = store.Revision(ctx, s.db)
 		now := store.Now()
 		out, err := s.db.ExecContext(ctx, `INSERT INTO imports(kind, file_name, source_path, sha256, size_bytes, started_at, finished_at, status, note)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'noop', ?)`, importKind, res.FileName, abs, sha, len(data), now, now, res.Note)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'noop', ?)`, kind, res.FileName, abs, sha, len(data), now, now, res.Note)
 		if err != nil {
 			return nil, err
 		}
@@ -77,38 +125,45 @@ func (s *Service) ImportCSV(ctx context.Context, portfolioName, path, reason str
 		return nil, err
 	}
 
-	rows, err := parseMovementsCSV(data)
+	var pf *parsedFile
+	switch format {
+	case FormatDidi:
+		pf, err = parseDidiCSV(data, res.Portfolio)
+	case FormatB3:
+		pf, err = parseB3Extract(data, res.Portfolio)
+	}
 	if err != nil {
 		return nil, err
 	}
-	res.Lines = len(rows)
+	res.Lines = len(pf.rows) + len(pf.skipped)
+	res.Skipped, res.Skipped_, res.Warnings = len(pf.skipped), pf.skipped, pf.warnings
+	if len(pf.rows) == 0 {
+		return nil, fmt.Errorf("portfolio: %s: no importable line (%d skipped: %s)", res.FileName, len(pf.skipped), strings.Join(pf.skipped, "; "))
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	pf, _, err := ensurePortfolio(ctx, tx, portfolioName)
+	book, _, err := ensurePortfolio(ctx, tx, p.Portfolio)
 	if err != nil {
 		return nil, err
 	}
 	out, err := tx.ExecContext(ctx, `INSERT INTO imports(kind, file_name, source_path, sha256, size_bytes, started_at, status, records_total)
-		VALUES (?, ?, ?, ?, ?, ?, 'failed', ?)`, importKind, res.FileName, abs, sha, len(data), store.Now(), len(rows))
+		VALUES (?, ?, ?, ?, ?, ?, 'failed', ?)`, kind, res.FileName, abs, sha, len(data), store.Now(), res.Lines)
 	if err != nil {
 		return nil, err
 	}
 	res.ImportID, _ = out.LastInsertId()
 
 	var created []int64
-	for _, r := range rows {
-		n, err := r.toMovement(pf.Name)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", r.line, err)
-		}
+	for _, r := range pf.rows {
+		n := r.n
 		if err := resolveInstrument(ctx, tx, &n); err != nil {
 			return nil, fmt.Errorf("line %d: %w", r.line, err)
 		}
-		dup, err := isDuplicate(ctx, tx, pf.ID, res.ImportID, n)
+		dup, err := isDuplicate(ctx, tx, book.ID, res.ImportID, n)
 		if err != nil {
 			return nil, err
 		}
@@ -117,14 +172,14 @@ func (s *Service) ImportCSV(ctx context.Context, portfolioName, path, reason str
 			continue
 		}
 		line := int64(r.line)
-		id, err := insertMovement(ctx, tx, pf.ID, n, SourceCSV, &res.ImportID, &line)
+		id, err := insertMovement(ctx, tx, book.ID, n, source, &res.ImportID, &line)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", r.line, err)
 		}
 		created = append(created, id)
 	}
 	res.Created = len(created)
-	if _, err := replay(ctx, tx, pf.ID, farFuture); err != nil {
+	if _, err := replay(ctx, tx, book.ID, farFuture); err != nil {
 		return nil, err
 	}
 
@@ -149,11 +204,11 @@ func (s *Service) ImportCSV(ctx context.Context, portfolioName, path, reason str
 		}
 	}
 	for _, id := range created {
-		if err := logChange(ctx, tx, id, "created", nil, map[string]any{"source": SourceCSV, "file": res.FileName, "import_id": res.ImportID}, reason, res.Revision); err != nil {
+		if err := logChange(ctx, tx, id, "created", nil, map[string]any{"source": source, "format": format, "file": res.FileName, "import_id": res.ImportID}, p.Reason, res.Revision); err != nil {
 			return nil, err
 		}
 	}
-	res.Note = fmt.Sprintf("%d lines, %d movements created, %d duplicates", res.Lines, res.Created, res.Duplicates)
+	res.Note = fmt.Sprintf("%d lines, %d movements created, %d duplicates, %d skipped", res.Lines, res.Created, res.Duplicates, res.Skipped)
 	if _, err := tx.ExecContext(ctx, `UPDATE imports SET finished_at = ?, status = 'completed', stored_path = ?, revision = ?, accepted = ?, duplicated = ?, note = ? WHERE id = ?`,
 		store.Now(), stored, res.Revision, res.Created, res.Duplicates, res.Note, res.ImportID); err != nil {
 		return nil, err
@@ -209,9 +264,28 @@ func (s *Service) preserve(abs, sha string) (string, error) {
 	return dst, os.Rename(tmp, dst)
 }
 
+// --- Didi CSV (§6.2) -----------------------------------------------------------
+
 type csvRow struct {
 	line int
 	v    map[string]string
+}
+
+// parseDidiCSV reads and validates the Didi format.
+func parseDidiCSV(data []byte, portfolio string) (*parsedFile, error) {
+	rows, err := parseMovementsCSV(data)
+	if err != nil {
+		return nil, err
+	}
+	pf := &parsedFile{}
+	for _, r := range rows {
+		n, err := r.toMovement(portfolio)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", r.line, err)
+		}
+		pf.rows = append(pf.rows, parsedRow{line: r.line, n: n})
+	}
+	return pf, nil
 }
 
 // toMovement validates a row in isolation.
@@ -255,18 +329,9 @@ func (r csvRow) toMovement(portfolio string) (NewMovement, error) {
 
 // parseMovementsCSV reads the file with either dialect (comma or semicolon).
 func parseMovementsCSV(data []byte) ([]csvRow, error) {
-	text := strings.TrimPrefix(string(data), "\ufeff")
-	sep := ','
-	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
-		sep = ';'
-	}
-	cr := csv.NewReader(strings.NewReader(text))
-	cr.Comma = sep
-	cr.FieldsPerRecord = -1
-	cr.TrimLeadingSpace = true
-	records, err := cr.ReadAll()
+	records, err := readCSV(data)
 	if err != nil {
-		return nil, fmt.Errorf("portfolio: csv: %w", err)
+		return nil, err
 	}
 	if len(records) < 2 {
 		return nil, errors.New("portfolio: csv needs a header and at least one line")
@@ -306,6 +371,25 @@ func parseMovementsCSV(data []byte) ([]csvRow, error) {
 		return nil, errors.New("portfolio: csv has no data lines")
 	}
 	return rows, nil
+}
+
+// readCSV decodes a CSV with either separator, tolerating a BOM and ragged rows.
+func readCSV(data []byte) ([][]string, error) {
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	sep := ','
+	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
+		sep = ';'
+	}
+	cr := csv.NewReader(strings.NewReader(text))
+	cr.Comma = sep
+	cr.FieldsPerRecord = -1
+	cr.TrimLeadingSpace = true
+	cr.LazyQuotes = true
+	records, err := cr.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("portfolio: csv: %w", err)
+	}
+	return records, nil
 }
 
 // parseFlexibleDate accepts YYYY-MM-DD, AAAAMMDD and DD/MM/YYYY.

@@ -214,6 +214,30 @@ func TestPortfolioRoutes(t *testing.T) {
 	if code != 200 || len(out["movements"].([]any)) != 2 {
 		t.Errorf("movements: %d %v", code, out)
 	}
+	// Sell 5 @ 104 on the last day: cost out 5 × 100.50 = 502.50, result 17.50.
+	if _, err := pf.Add(ctx, portfolio.NewMovement{Type: portfolio.TypeSell, TradeDate: civil.Of(2024, 1, 8), CodNeg: "PETR4", Quantity: 5, Price: 10400}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/sales?year=2024")
+	if code != 200 || out["total_result"] != "17.50" || len(out["months"].([]any)) != 1 {
+		t.Errorf("sales: %d %v", code, out)
+	}
+	if items := out["items"].([]any); len(items) != 1 || items[0].(map[string]any)["class"] != "acao" {
+		t.Errorf("sales items: %v", out["items"])
+	}
+	code, _, out = get(t, srv, "/v1/portfolio/classes")
+	if code != 200 || len(out["classes"].([]any)) != 1 {
+		t.Errorf("classes: %d %v", code, out)
+	}
+	resp0, err := http.Get(srv.URL + "/v1/portfolio/sales?year=2024&format=csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body0, _ := io.ReadAll(resp0.Body)
+	resp0.Body.Close()
+	if !strings.HasPrefix(string(body0), "date,isin,codneg,class,") || strings.Count(string(body0), "\n") != 2 {
+		t.Errorf("sales csv: %q", body0)
+	}
 	resp, err := http.Get(srv.URL + "/v1/portfolio/positions?format=csv")
 	if err != nil {
 		t.Fatal(err)

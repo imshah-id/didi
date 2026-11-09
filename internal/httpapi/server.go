@@ -71,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/portfolio/performance", s.wrap(s.pfPerformance))
 		mux.HandleFunc("GET /v1/portfolio/income", s.wrap(s.pfIncome))
 		mux.HandleFunc("GET /v1/portfolio/statement", s.wrap(s.pfStatement))
+		mux.HandleFunc("GET /v1/portfolio/sales", s.wrap(s.pfSales))
+		mux.HandleFunc("GET /v1/portfolio/classes", s.wrap(s.pfClasses))
 		mux.HandleFunc("GET /v1/portfolio/movements", s.wrap(s.pfMovements))
 		mux.HandleFunc("GET /v1/portfolios", s.wrap(s.pfList))
 	}
@@ -182,6 +184,10 @@ func csvTable(out any) (csvout.Table, bool) {
 		if len(v.Rolling) > 0 {
 			return csvout.Performance(v.Rolling), true
 		}
+	case *portfolio.SalesResult:
+		return csvout.Sales(v.Items), true
+	case *portfolio.ClassesResult:
+		return csvout.Classes(v.Classes), true
 	}
 	return csvout.Table{}, false
 }
@@ -298,6 +304,26 @@ func (s *Server) pfStatement(ctx context.Context, q queryParams) (any, int64, er
 		return nil, 0, err
 	}
 	out, err := s.pf.Statement(ctx, portfolio.StatementParams{Portfolio: q.str("portfolio"), From: from, To: to})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfSales(ctx context.Context, q queryParams) (any, int64, error) {
+	from, to, err := q.dates()
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.pf.Sales(ctx, portfolio.SalesParams{Portfolio: q.str("portfolio"), Year: q.int("year"), From: from, To: to})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+func (s *Server) pfClasses(ctx context.Context, q queryParams) (any, int64, error) {
+	out, err := s.pf.Classes(ctx, q.str("portfolio"))
 	if err != nil {
 		return nil, 0, err
 	}

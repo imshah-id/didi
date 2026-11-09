@@ -412,7 +412,28 @@ próprio antes de começar.
 > Validado na cópia da base real (4 movimentações, 670 pregões): identidade
 > do resultado fecha ao centavo; TWR +35,5 % vs CDI +39,2 % em 670 datas
 > comuns; modo `none` vs BOVA11 em 463 datas; real clipado ao IPCA de set/26.
-> F11.3 pendente.
+
+> **Estado (09/11/2026): F11.3 implementada** — schema v5
+> (`asset_classes`, overrides manuais de classe); `didi portfolio import
+> --format b3` lê o extrato de negociação da Área do Investidor (xlsx pelo
+> leitor mínimo `internal/xlsx`, só stdlib, ou csv `;`): compra/venda nos
+> mercados à vista e fracionário, instituição como conta, sem custos (aviso),
+> outros mercados pulados e listados, coluna desconhecida ou extrato de
+> Movimentação rejeitados com mensagem; reimportar é `noop`, extratos
+> sobrepostos deduplicam por (data, tipo, ISIN, qtd, preço). Tabela de
+> classes do PRD §10.1 em código (`especi` × histórico de BDIs do ISIN,
+> precedência 12 > 13 > 14, cotas novas no 14 = `cota` indeterminada) com
+> `didi portfolio classes` e `class TICKER [CLASSE] [--unset]`; `didi
+> portfolio sales --year` por mês e classe com custo baixado e resultado
+> (insumo, não imposto). Portas: tool MCP `get_portfolio_sales` (16 tools),
+> rotas `/v1/portfolio/{sales,classes}`, `pkg/didi` (`ImportPortfolio`,
+> `PortfolioSales`, `PortfolioClasses`, `SetAssetClass`). 95 testes. Binário
+> 0.12.0. **Layout do extrato não confirmado contra arquivo real** (não
+> havia um na máquina): a primeira importação real confirma ou quebra com
+> mensagem de coluna desconhecida. Validado na cópia da base real: tabela de
+> classes bate com o levantamento de 08/11 (61 cotas novas no BDI 14,
+> VHFA11 13→12→14 = `fii`); extrato sintético em csv importou 4 de 5 linhas
+> (opção pulada); `sales 2025` fecha com o realizado de `positions`.
 
 > **Definição (08/11/2026).** Livro de movimentações
 > registradas pela pessoa (compra, venda, subscrição, transferência,
