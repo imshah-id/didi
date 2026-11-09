@@ -14,22 +14,23 @@ import (
 // IncomeItem is one cash distribution the portfolio received or is estimated
 // to have received (PRD-F11 RF-36).
 type IncomeItem struct {
-	Date        civil.Date `json:"date"` // credit date
-	ISIN        string     `json:"isin"`
-	CodNeg      string     `json:"codneg"`
-	Type        string     `json:"type"` // dividendo | jcp | rendimento | provento_dinheiro | provento_recebido
-	EventID     *int64     `json:"event_id,omitempty"`
-	MovementID  *int64     `json:"movement_id,omitempty"`
-	Quantity    int64      `json:"quantity,omitempty"` // position on the com date (estimates)
-	ComDate     civil.Date `json:"com_date"`
-	UnitValue   string     `json:"unit_value,omitempty"` // gross per unit (estimates)
-	Gross       dec.Cents  `json:"gross"`
-	Withholding dec.Cents  `json:"withholding"` // IRRF on JCP by the dated table; zero otherwise
-	Net         dec.Cents  `json:"net"`         // what was credited to cash
-	Estimated   bool       `json:"estimated"`
-	Superseded  bool       `json:"superseded,omitempty"` // estimate replaced by a recorded income on the same date (not counted)
-	CreditedOn  string     `json:"credited_on"`          // payment | ex | recorded
-	Description string     `json:"description"`
+	Date         civil.Date `json:"date"` // credit date
+	ISIN         string     `json:"isin"`
+	CodNeg       string     `json:"codneg"`
+	Type         string     `json:"type"` // dividendo | jcp | rendimento | provento_dinheiro | provento_recebido
+	EventID      *int64     `json:"event_id,omitempty"`
+	MovementID   *int64     `json:"movement_id,omitempty"`
+	Quantity     int64      `json:"quantity,omitempty"` // position on the com date (estimates)
+	ComDate      civil.Date `json:"com_date"`
+	UnitValue    string     `json:"unit_value,omitempty"` // gross per unit (estimates)
+	Gross        dec.Cents  `json:"gross"`
+	Withholding  dec.Cents  `json:"withholding"` // IRRF on JCP by the dated table; zero otherwise
+	Net          dec.Cents  `json:"net"`         // what was credited to cash
+	Estimated    bool       `json:"estimated"`
+	Superseded   bool       `json:"superseded,omitempty"`    // estimate replaced by a recorded income (not counted)
+	SupersededBy *int64     `json:"superseded_by,omitempty"` // id of that provento_recebido movement
+	CreditedOn   string     `json:"credited_on"`             // payment | ex | recorded
+	Description  string     `json:"description"`
 }
 
 // IncomeParams select a portfolio, a window and a grouping.
@@ -71,7 +72,7 @@ type IncomeResult struct {
 // IncomeNotes are added to the common Notes.
 var IncomeNotes = []string{
 	"'gross' is quantity × gross value per unit; 'withholding' is the IRRF on JCP by the dated table (15% to 2025-12-31, 17.5% from 2026-01-01); 'net' is what was credited to cash. Dividends and FII income carry no withholding here: the retention of Lei 15.270/2025 depends on monthly totals per payer that this base cannot know.",
-	"Items with estimated=true come from confirmed events × position on the com date; items with credited_on='recorded' are 'provento_recebido' movements and count at face value. A superseded estimate is listed for transparency but excluded from every total.",
+	"Items with estimated=true come from confirmed events × position on the com date; items with credited_on='recorded' are 'provento_recebido' movements and count at face value. A superseded estimate (replaced by a recorded income of the same ISIN credited within 7 days, the closest in amount) is listed for transparency but excluded from every total.",
 }
 
 // Income lists the distributions credited in the window, optionally grouped.

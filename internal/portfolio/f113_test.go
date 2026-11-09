@@ -224,18 +224,18 @@ func TestImportB3Extract(t *testing.T) {
 	if res3.Created != 1 || res3.Duplicates != 1 || len(res3.Warnings) != 2 || !strings.Contains(res3.Warnings[0], "'Valor'") {
 		t.Errorf("csv overlap: %+v", *res3)
 	}
-	// Rejections: unknown column, the other extract, a market-only file, unknown type.
+	// Rejections: unknown column, no known header, a market-only file, unknown type.
 	for name, content := range map[string][]byte{
-		"column.xlsx":      buildXLSX(t, [][]any{append(append([]any{}, b3Header...), "Taxa"), {"05/01/2024", "Venda", "Mercado à Vista", "-", "XP", "PETR4", 1, 6.0, 6.0, 0.1}}),
-		"movimentacao.csv": []byte("Entrada/Saída;Data;Movimentação;Produto;Instituição;Quantidade;Preço unitário;Valor da Operação\nCredito;02/01/2024;Dividendo;PETR4 - PETROBRAS PN;XP;100;0,50;50,00\n"),
-		"options.xlsx":     buildXLSX(t, [][]any{b3Header, {"09/01/2024", "Compra", "Opções de Compra", "-", "XP", "PETRA123", 100, 0.5, 50.0}}),
-		"type.xlsx":        buildXLSX(t, [][]any{b3Header, {"09/01/2024", "Empréstimo", "Mercado à Vista", "-", "XP", "PETR4", 100, 0.5, 50.0}}),
+		"column.xlsx":  buildXLSX(t, [][]any{append(append([]any{}, b3Header...), "Taxa"), {"05/01/2024", "Venda", "Mercado à Vista", "-", "XP", "PETR4", 1, 6.0, 6.0, 0.1}}),
+		"header.csv":   []byte("a;b;c\n1;2;3\n"),
+		"options.xlsx": buildXLSX(t, [][]any{b3Header, {"09/01/2024", "Compra", "Opções de Compra", "-", "XP", "PETRA123", 100, 0.5, 50.0}}),
+		"type.xlsx":    buildXLSX(t, [][]any{b3Header, {"09/01/2024", "Empréstimo", "Mercado à Vista", "-", "XP", "PETR4", 100, 0.5, 50.0}}),
 	} {
 		_, err := e.pf.Import(e.ctx, portfolio.ImportParams{Path: write(name, content), Format: "b3"})
 		if err == nil {
 			t.Errorf("%s accepted", name)
-		} else if name == "movimentacao.csv" && !strings.Contains(err.Error(), "Movimentação") {
-			t.Errorf("movimentacao: %v", err)
+		} else if name == "header.csv" && !strings.Contains(err.Error(), "Movimentação") {
+			t.Errorf("header: %v", err)
 		}
 	}
 	if _, err := e.pf.Import(e.ctx, portfolio.ImportParams{Path: "x", Format: "xlsx"}); err == nil {

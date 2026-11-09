@@ -41,44 +41,53 @@ var b3Required = []string{"date", "type", "market", "codneg", "quantity", "price
 // b3Markets the model covers; anything else (options, forward, futures) is skipped and listed.
 var b3Markets = map[string]bool{"mercado a vista": true, "mercado fracionario": true, "a vista": true, "fracionario": true, "vista": true}
 
-// parseB3Extract reads the trading extract (xlsx or csv).
-func parseB3Extract(data []byte, portfolio string) (*parsedFile, error) {
-	var grid [][]string
-	var err error
+// The two extracts of the B3 investor area, told apart by their header row.
+const (
+	ExtractNegociacao   = "negociacao"   // trades, by trade date (F11.3)
+	ExtractMovimentacao = "movimentacao" // everything that went through custody (F11.4, PRD-F11 §7.4)
+)
+
+// detectB3 decodes the file (xlsx or csv) and finds the header row of one
+// of the two extracts within the first rows.
+func detectB3(data []byte) (grid [][]string, hdr int, extract string, err error) {
 	if xlsx.IsXLSX(data) {
 		grid, err = xlsx.ReadFirstSheet(data)
 	} else {
 		grid, err = readCSV(data)
 	}
 	if err != nil {
-		return nil, err
+		return nil, -1, "", err
 	}
-	// The header is the first row that carries the trade-date column.
-	hdr := -1
-	for i, row := range grid {
+	for i, row := range grid[:min(len(grid), 20)] {
+		var neg, mov int
 		for _, c := range row {
-			if foldKey(c) == "data do negocio" {
-				hdr = i
+			switch foldKey(c) {
+			case "data do negocio":
+				neg++
+			case "entrada/saida", "movimentacao", "produto":
+				mov++
 			}
 		}
-		if hdr >= 0 {
-			break
+		if neg > 0 {
+			return grid, i, ExtractNegociacao, nil
+		}
+		if mov >= 2 {
+			return grid, i, ExtractMovimentacao, nil
 		}
 	}
-	if hdr < 0 {
-		if looksLikeMovimentacao(grid) {
-			return nil, errors.New("portfolio: b3: this is the 'Movimentação' extract; F11.3 imports the 'Negociação' extract (Área do Investidor → Extratos → Negociação)")
-		}
-		return nil, errors.New("portfolio: b3: no 'Data do Negócio' header found; expected the trading extract of the B3 investor area (xlsx or csv)")
-	}
+	return grid, -1, "", errors.New("portfolio: b3: no header of a B3 investor-area extract found (expected 'Data do Negócio' for Negociação, or 'Entrada/Saída', 'Movimentação', 'Produto' for Movimentação); xlsx or csv")
+}
+
+// b3Header maps the header row to fields; every column must be known.
+func b3Header(row []string, columns map[string]string, required []string, extract string) (map[string]int, error) {
 	col := map[string]int{}
 	var unknown []string
-	for i, h := range grid[hdr] {
+	for i, h := range row {
 		k := foldKey(h)
 		if k == "" {
 			continue
 		}
-		field, ok := b3Columns[k]
+		field, ok := columns[k]
 		if !ok {
 			unknown = append(unknown, strings.TrimSpace(h))
 			continue
@@ -87,16 +96,25 @@ func parseB3Extract(data []byte, portfolio string) (*parsedFile, error) {
 	}
 	if len(unknown) > 0 {
 		var known []string
-		for k := range b3Columns {
+		for k := range columns {
 			known = append(known, k)
 		}
 		sort.Strings(known)
-		return nil, fmt.Errorf("portfolio: b3: unknown column(s) %q — the layout changed or this is not the trading extract; known: %s", unknown, strings.Join(known, ", "))
+		return nil, fmt.Errorf("portfolio: b3: unknown column(s) %q — the layout of the %s extract changed; known: %s", unknown, extract, strings.Join(known, ", "))
 	}
-	for _, need := range b3Required {
+	for _, need := range required {
 		if _, ok := col[need]; !ok {
-			return nil, fmt.Errorf("portfolio: b3: missing column for %s", need)
+			return nil, fmt.Errorf("portfolio: b3: %s extract: missing column for %s", extract, need)
 		}
+	}
+	return col, nil
+}
+
+// parseB3Extract reads the trading extract from the decoded grid.
+func parseB3Extract(grid [][]string, hdr int, portfolio string) (*parsedFile, error) {
+	col, err := b3Header(grid[hdr], b3Columns, b3Required, ExtractNegociacao)
+	if err != nil {
+		return nil, err
 	}
 	get := func(row []string, field string) string {
 		i, ok := col[field]
@@ -159,18 +177,6 @@ func parseB3Extract(data []byte, portfolio string) (*parsedFile, error) {
 		pf.warnings = append(pf.warnings, "the B3 extract carries no fees (brokerage, emoluments): average cost excludes them until fees are informed; fees are never estimated")
 	}
 	return pf, nil
-}
-
-func looksLikeMovimentacao(grid [][]string) bool {
-	for _, row := range grid[:min(len(grid), 10)] {
-		for _, c := range row {
-			switch foldKey(c) {
-			case "entrada/saida", "movimentacao", "produto":
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func isBlank(row []string) bool {

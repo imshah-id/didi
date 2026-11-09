@@ -324,7 +324,9 @@ func (c *Client) PortfolioPerformance(ctx context.Context, p PerformanceParams) 
 }
 
 // ImportPortfolio imports movements from a file in the Didi CSV format or
-// from the B3 trading extract (ImportFormatB3); atomic, idempotent by SHA-256.
+// from a B3 investor-area extract (ImportFormatB3: Negociação or
+// Movimentação, told apart by the header; the latter follows the
+// reconciliation rules of PRD-F11 §7.4); atomic, idempotent by SHA-256.
 func (c *Client) ImportPortfolio(ctx context.Context, p ImportParams) (*CSVImportResult, error) {
 	return c.pf.Import(ctx, p)
 }

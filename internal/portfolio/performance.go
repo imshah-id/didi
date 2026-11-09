@@ -169,7 +169,7 @@ func (s *Service) Performance(ctx context.Context, p PerformanceParams) (*Perfor
 	l.warnings = nil
 	k := 0
 	for ; k < len(bk.items) && bk.items[k].date.Before(start); k++ {
-		if err := l.apply(bk.items[k], bk.recorded); err != nil {
+		if err := l.apply(bk.items[k], bk.superseded); err != nil {
 			return nil, err
 		}
 	}
@@ -222,7 +222,7 @@ func (s *Service) Performance(ctx context.Context, p PerformanceParams) (*Perfor
 	for _, t := range calendar {
 		nFlows, nEntries := len(l.flows), len(l.entries)
 		for ; k < len(bk.items) && !bk.items[k].date.After(t); k++ {
-			if err := l.apply(bk.items[k], bk.recorded); err != nil {
+			if err := l.apply(bk.items[k], bk.superseded); err != nil {
 				return nil, err
 			}
 		}

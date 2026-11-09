@@ -413,6 +413,34 @@ próprio antes de começar.
 > do resultado fecha ao centavo; TWR +35,5 % vs CDI +39,2 % em 670 datas
 > comuns; modo `none` vs BOVA11 em 463 datas; real clipado ao IPCA de set/26.
 
+> **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio
+> import --format b3` passa a aceitar também o extrato de **Movimentação**
+> da Área do Investidor (detectado pelo cabeçalho; `kind=portfolio_b3mov`),
+> com a regra de conciliação do PRD-F11 §7.4: proventos viram
+> `provento_recebido` (nota com tipo, quantidade e unitário do extrato);
+> desdobro/grupamento/bonificação são conferidos contra os eventos da base
+> (`reconciled` se confirmado, aviso se `proposto` ou ausente); `Leilão de
+> Fração` vira `venda_fracao` da fração pendente mais antiga; par de
+> `Transferência` débito+crédito é troca de corretora (pulado), débito sem
+> par vira `transferencia_saida`, crédito sem par pede o custo;
+> `Transferência - Liquidação` é pulada (ou lançada na data de liquidação
+> com `--with-trades`, com dedup contra o negócio dos 5 dias anteriores);
+> Tesouro/renda fixa, subscrições, empréstimo e demais são listados e
+> pulados; coluna desconhecida rejeita. **Regra de substituição de
+> estimativas mudou** (§3.5): o `provento_recebido` substitui a estimativa
+> do mesmo ISIN creditada a até 7 dias com o **valor mais próximo** (antes:
+> só mesma data) — o replay roda uma passada seca para saber os valores
+> estimados; `superseded_by` na resposta de `income`. Avisos de importação:
+> provento sem estimativa casada (base sem o evento) e quantidade do extrato
+> ≠ posição do livro na data-com. 96 testes. Binário 0.13.0. **Layout do
+> extrato de Movimentação não confirmado contra arquivo real.** Validado na
+> cópia da base: JCP de 111,11 em 20/03/2025 casou com a estimativa de 130,71
+> e não com a parcela de 2,11 do mesmo dia; dividendo de 22/04 casou com a
+> estimativa creditada na data ex (17/04); bonificação MGLU3 conciliada com o
+> evento #3597 e o leilão de fração baixou a fração 0,75 pendente; reimportar
+> é `noop`; liquidação do HGLG11 com `--with-trades` reconhecida como
+> duplicata da compra de 10/03.
+
 > **Estado (09/11/2026): F11.3 implementada** — schema v5
 > (`asset_classes`, overrides manuais de classe); `didi portfolio import
 > --format b3` lê o extrato de negociação da Área do Investidor (xlsx pelo

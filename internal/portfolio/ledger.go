@@ -172,11 +172,84 @@ func (l *ledger) finish() {
 // stock events, income credits and com-date snapshots) and the dates of
 // recorded income that supersede estimates.
 type book struct {
-	items    []item
-	recorded map[string]bool // isin|date of provento_recebido
-	warnings []string
-	isins    []string
-	first    civil.Date // first active movement
+	items      []item
+	superseded map[int64]int64 // cash event id -> id of the provento_recebido that stands for it (PRD-F11 §3.5)
+	warnings   []string
+	isins      []string
+	first      civil.Date // first active movement
+}
+
+// incomeMatchDays is how far (calendar days) a recorded income may sit from
+// the credit date of the estimate it replaces: the real credit lands a
+// session or two after the announced date, while monthly payers are 30 days
+// apart.
+const incomeMatchDays = 7
+
+// matchRecorded pairs each recorded income (provento_recebido) with the
+// estimate it stands for: same ISIN, credit dates at most incomeMatchDays
+// apart, preferring the pair whose amounts are closest (a payer often
+// credits several tranches on one date, so the date alone cannot tell them
+// apart), then the closest dates. One movement supersedes at most one
+// estimate and vice versa; what is left on either side counts.
+func matchRecorded(movements []Movement, estimates []IncomeItem) map[int64]int64 {
+	type pair struct {
+		ev, mv int64
+		diff   int64
+		gap    int
+	}
+	var pairs []pair
+	for _, e := range estimates {
+		if !e.Estimated || e.EventID == nil {
+			continue
+		}
+		for j := range movements {
+			m := &movements[j]
+			if m.Type != TypeIncomeReceived || m.ISIN != e.ISIN || m.Value == nil {
+				continue
+			}
+			gap := daysApart(m.TradeDate, e.Date)
+			if gap > incomeMatchDays {
+				continue
+			}
+			diff := int64(*m.Value) - int64(e.Net)
+			if diff < 0 {
+				diff = -diff
+			}
+			pairs = append(pairs, pair{ev: *e.EventID, mv: m.ID, diff: diff, gap: gap})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		a, b := pairs[i], pairs[j]
+		if a.diff != b.diff {
+			return a.diff < b.diff
+		}
+		if a.gap != b.gap {
+			return a.gap < b.gap
+		}
+		if a.ev != b.ev {
+			return a.ev < b.ev
+		}
+		return a.mv < b.mv
+	})
+	out := map[int64]int64{}
+	used := map[int64]bool{}
+	for _, p := range pairs {
+		if _, done := out[p.ev]; done || used[p.mv] {
+			continue
+		}
+		out[p.ev] = p.mv
+		used[p.mv] = true
+	}
+	return out
+}
+
+// daysApart is the absolute distance in calendar days.
+func daysApart(a, b civil.Date) int {
+	d := int(a.Time().Sub(b.Time()).Hours() / 24)
+	if d < 0 {
+		d = -d
+	}
+	return d
 }
 
 type stockEv struct {
@@ -246,7 +319,7 @@ func replay(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*
 	}
 	l := newLedger(bk)
 	for _, it := range bk.items {
-		if err := l.apply(it, bk.recorded); err != nil {
+		if err := l.apply(it, bk.superseded); err != nil {
 			return nil, err
 		}
 	}
@@ -262,7 +335,7 @@ func newLedger(bk *book) *ledger {
 // their ISINs, and sorts everything in application order: per date, stock
 // events (start of day), income credits, movements, com-date snapshots.
 func loadBook(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) (*book, error) {
-	bk := &book{recorded: map[string]bool{}}
+	bk := &book{superseded: map[int64]int64{}}
 	rows, err := q.QueryContext(ctx, `SELECT `+movementCols+` FROM movements m WHERE m.portfolio_id = ? AND m.status = 'ativo' AND m.trade_date <= ? ORDER BY m.trade_date, m.id`, pid, upTo.String())
 	if err != nil {
 		return nil, err
@@ -290,9 +363,6 @@ func loadBook(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) 
 		m := &movements[i]
 		if m.ISIN != "" {
 			isinSet[m.ISIN] = true
-		}
-		if m.Type == TypeIncomeReceived {
-			bk.recorded[m.ISIN+"|"+m.TradeDate.String()] = true
 		}
 		bk.items = append(bk.items, item{date: m.TradeDate, phase: 2, seq: m.ID, mv: m})
 	}
@@ -327,11 +397,29 @@ func loadBook(ctx context.Context, q store.Querier, pid int64, upTo civil.Date) 
 		}
 		return a.seq < b.seq
 	})
+	// Recorded incomes replace estimates: the amounts of the estimates depend
+	// on the positions at the com dates, so a dry replay computes them first.
+	hasRecorded := false
+	for i := range movements {
+		if movements[i].Type == TypeIncomeReceived {
+			hasRecorded = true
+			break
+		}
+	}
+	if hasRecorded {
+		pre := newLedger(bk)
+		for _, it := range bk.items {
+			if err := pre.apply(it, nil); err != nil {
+				return nil, err
+			}
+		}
+		bk.superseded = matchRecorded(movements, pre.income)
+	}
 	return bk, nil
 }
 
 // apply plays one item on the ledger.
-func (l *ledger) apply(it item, recorded map[string]bool) error {
+func (l *ledger) apply(it item, superseded map[int64]int64) error {
 	switch {
 	case it.ev != nil:
 		l.applyStock(it.ev)
@@ -340,7 +428,7 @@ func (l *ledger) apply(it item, recorded map[string]bool) error {
 			p.comQty[it.snap.id] = p.qty
 		}
 	case it.cash != nil:
-		l.applyIncome(it.cash, recorded)
+		l.applyIncome(it.cash, superseded)
 	case it.mv != nil:
 		return l.applyMovement(it.mv)
 	}
@@ -496,7 +584,7 @@ func jcpWithholdingBP(on civil.Date) int64 {
 	return 1750 // 17.5% from 2026-01-01 (LC 224/2025)
 }
 
-func (l *ledger) applyIncome(c *cashEv, recorded map[string]bool) {
+func (l *ledger) applyIncome(c *cashEv, superseded map[int64]int64) {
 	p := l.pos[c.isin]
 	if p == nil {
 		return
@@ -524,11 +612,12 @@ func (l *ledger) applyIncome(c *cashEv, recorded map[string]bool) {
 	id := c.id
 	it := IncomeItem{Date: c.credit, ISIN: c.isin, CodNeg: p.codneg, Type: c.typ, EventID: &id, Quantity: qty, ComDate: c.comDate,
 		UnitValue: events.FormatValue(c.value), Gross: dec.Cents(gross), Withholding: dec.Cents(gross - amount), Net: dec.Cents(amount), Estimated: true, CreditedOn: c.creditSrc, Description: desc}
-	if recorded[c.isin+"|"+c.credit.String()] {
-		// The person recorded what actually arrived on this date: keep the
-		// estimate visible, but neither credited nor counted.
+	if mid, ok := superseded[c.id]; ok {
+		// The person recorded what actually arrived: keep the estimate
+		// visible, but neither credited nor counted.
 		it.Superseded = true
-		it.Description += " — substituído pelo provento registrado na mesma data"
+		it.SupersededBy = &mid
+		it.Description += fmt.Sprintf(" — substituído pelo provento registrado #%d", mid)
 		l.income = append(l.income, it)
 		return
 	}

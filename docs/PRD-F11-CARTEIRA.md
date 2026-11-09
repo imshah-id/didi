@@ -143,7 +143,15 @@ ex, declarado, quando o evento não tem data de pagamento).
 
 Uma movimentação `provento_recebido` com o mesmo ISIN e data de pagamento
 **substitui** a estimativa (o valor que caiu na conta vale mais que o
-cálculo). O relatório mostra `estimated` e `recorded` lado a lado.
+cálculo). Desde a F11.4 a regra é: a movimentação substitui, entre as
+estimativas do mesmo ISIN creditadas **a até 7 dias corridos**, a de
+**valor mais próximo** do recebido, um para um. A janela cobre o pagamento
+que cai um ou dois pregões depois da data anunciada (pagadores mensais
+distam 30 dias, então não confunde dois proventos); o critério de valor
+resolve a mesma companhia creditando várias parcelas no mesmo dia (a
+Petrobras paga JCP e dividendo de tranches distintas numa só data). O
+relatório mostra `estimated` e `recorded` lado a lado e a estimativa
+substituída diz qual movimentação a substituiu (`superseded_by`).
 
 ### 3.6 Custo médio
 
@@ -237,6 +245,12 @@ Continuam a numeração dos PRDs anteriores (último: RF-28).
   (`--csv`/`format=csv`) nas respostas tabulares.
 - **RF-41** `didi status` e `get_coverage` ganham um bloco de carteira
   (quantas, movimentações, primeira/última data) sem expor valores.
+- **RF-42** Importar o **extrato de Movimentação da Área do Investidor**
+  (mesmo `--format b3`, detectado pelo cabeçalho): proventos recebidos
+  viram `provento_recebido`; liquidações, transferências, eventos sobre
+  ações, frações e subscrições seguem a regra de conciliação de §7.4 —
+  nada que a base já aplica é lançado duas vezes, e toda linha não
+  importada é listada com o motivo.
 
 ## 6. Interfaces
 
@@ -252,6 +266,7 @@ didi portfolio add aporte 5000 --date 2024-03-01
 didi portfolio add provento PETR4 --date 2024-08-21 --value 112.35 --note "JCP líquido no extrato"
 didi portfolio add fracao MGLU3 --event 812 --value 7.13 --date 2024-07-02
 didi portfolio import movimentos.csv [--format didi|b3] [--reason "..."]
+didi portfolio import movimentacao-2025.xlsx --format b3 [--with-trades]   # extrato de Movimentação: proventos, transferências, frações; conciliação em §7.4
 didi portfolio cancel 17 --reason "lançado em dobro"
 
 didi portfolio positions [--portfolio filhos] [--at 2024-12-30]
@@ -302,6 +317,7 @@ processo precisa registrar movimentações).
 | **F11.1 — Livro e posição** | Schema v4 (`portfolios`, `movements`, `movement_changes`); `portfolio create/list/add/cancel/import --format didi`; `positions` e `statement` com eventos sobre ações aplicados, frações, caixa implícito | Carteira sintética com compra, split 2:1, venda, bonificação com fração: PM e quantidade conferem à mão; base real: PETR4/MGLU3/HGLG11 com eventos já confirmados |
 | **F11.2 — Rentabilidade** | `income`, `performance` (TWR, MWR, analytics, benchmark, real), bloco em `status`/`get_coverage`, tools MCP, rotas HTTP, `pkg/didi` | TWR de carteira de um ativo sem fluxos = retorno da série ajustada (modo `all`) do mesmo período; MWR com um aporte e um saque confere com planilha; roteiro MCP "minha carteira rendeu quanto vs CDI?" |
 | **F11.3 — Extrato B3 e vendas** | `import --format b3` (extrato de negociação), `sales` por mês/classe | Arquivo real da Área do Investidor importa sem conversão; reimportar é `noop`; `sales` bate com o extrato |
+| **F11.4 — Extrato de Movimentação** | mesmo `--format b3`, detectado pelo cabeçalho: proventos recebidos, transferências de saída, leilão de frações; conciliação com os eventos da base (§7.4) | Extrato sintético com provento com e sem evento, liquidação, par de transferência, desdobro com e sem evento, leilão de fração, Tesouro; na cópia da base real, proventos registrados substituem as estimativas sem dobrar o caixa |
 
 F11.1 é o tracer bullet; nada da F11.2 precisa ser decidido para começá-la.
 
@@ -430,6 +446,54 @@ Fora da F11.2: tabela de classes, extrato B3 e `sales` (F11.3).
   `pkg/didi` (`ImportPortfolio`, `PortfolioSales`, `PortfolioClasses`,
   `AssetClassOf`, `SetAssetClass`, `UnsetAssetClass`); `ImportPortfolioCSV`
   mantido.
+
+### 7.4 F11.4 — Extrato de Movimentação (regra de conciliação) — entregue em 09/11/2026
+
+O extrato de **Movimentação** da Área do Investidor (`Entrada/Saída`,
+`Data`, `Movimentação`, `Produto`, `Instituição`, `Quantidade`, `Preço
+unitário`, `Valor da Operação`) lista tudo o que passou pela custódia:
+liquidação dos negócios, proventos, eventos sobre ações, transferências,
+frações, subscrições, renda fixa e Tesouro. Quase tudo isso a base **já
+aplica** por outra via (eventos confirmados) ou **já importou** (extrato de
+Negociação), então importar o arquivo linha a linha dobraria posição e
+caixa. A regra, por tipo de linha (coluna `Movimentação`, sem acento/caixa):
+
+| Linha | Regra | Resultado |
+| --- | --- | --- |
+| `Dividendo`, `Juros Sobre Capital Próprio`, `Rendimento` (também com sufixo `- Transferido`), crédito | Vira `provento_recebido` na data do crédito, com o `Valor da Operação` (já líquido no caso do JCP); a nota guarda o tipo, a quantidade e o unitário do extrato | Substitui a estimativa do evento (mesmo ISIN, até 7 dias, valor mais próximo, §3.5). **Avisos:** linha sem estimativa casada (a base não tem o evento, ou não tinha posição na data-com) e quantidade do extrato ≠ posição do livro na data-com (faltam movimentações) |
+| Mesmos tipos, débito | Estorno não modelado | Pulada e listada |
+| `Transferência - Liquidação` | É a liquidação (D+2) de uma compra/venda que o extrato de Negociação traz com a data do negócio. **Default: pulada e contada.** Com `--with-trades`, crédito vira `compra` e débito vira `venda` **na data de liquidação**, com nota declarando isso; uma compra/venda igual (ISIN, quantidade, preço) nos 5 dias anteriores conta como duplicada | Quem só tem o extrato de Movimentação consegue a posição, sabendo que as datas são as de liquidação |
+| `Transferência` (custódia) | Par débito + crédito de mesmo ISIN, data e quantidade = troca de corretora: posição não muda, **pulada**. Débito sem par vira `transferencia_saida`. Crédito sem par precisa do custo de aquisição, que o extrato não traz | Crédito sem par é pulado com a instrução (`add transferencia_entrada --value`) |
+| `Desdobro`, `Grupamento`, `Bonificação em Ativos` | Nunca viram movimentação: a base aplica o evento confirmado na data ex. A linha é **conciliada** com os eventos do ISIN do mesmo tipo com data ex a até 10 dias | Confirmado → `reconciled`; `proposto` → aviso para confirmar; nenhum → aviso de que a base não tem o evento (risco #3) |
+| `Fração em Ativos` | A fração já fica pendente no evento | Pulada (informativa) |
+| `Leilão de Fração`, crédito | Vira `venda_fracao` da fração pendente **mais antiga** do ISIN com data ex ≤ data da linha, depois que as demais linhas do arquivo entraram | Sem fração pendente → pulada com instrução |
+| `Atualização`, `Incorporação`, `Cisão` | Reorganizações sem evento na base | Puladas com aviso para conferir a posição |
+| `Direito de Subscrição`, `Direitos de Subscrição - Não Exercido`, `Cessão de Direitos*`, `Recibo de Subscrição`, `Solicitação de Subscrição` | Direitos e recibos não entram no modelo; a `subscricao` é registrada quando as ações são creditadas | Puladas com instrução |
+| `Produto` que não resolve para ISIN da base na data (Tesouro, CDB, LCI, fundos fora da B3) | Fora do escopo (§9) | Puladas como "produto fora da base" |
+| Qualquer outra (`Empréstimo`, `Resgate`, `Amortização`, `Vencimento`, `Compra`/`Venda` de Tesouro…) | Fora do modelo | Puladas e listadas |
+
+Princípios: coluna desconhecida **rejeita** o arquivo (risco #2); linha
+desconhecida **não** rejeita, porque este extrato é um catálogo aberto —
+ela é listada em `skipped_lines`; nada é estimado (a data de liquidação é
+declarada, não convertida em data do negócio); idempotência por SHA-256 e
+dedup por (carteira, data, tipo, ISIN, quantidade, preço, valor) como nos
+demais formatos, então extratos de períodos sobrepostos entram em
+sequência. `--format b3` serve aos dois extratos: o cabeçalho decide
+(`Data do Negócio` → Negociação; `Entrada/Saída`+`Movimentação`+`Produto`
+→ Movimentação); `kind` nos imports: `portfolio_b3` e `portfolio_b3mov`.
+
+**Layout não confirmado contra arquivo real** (mesma situação da F11.3):
+colunas e valores da coluna `Movimentação` vieram de exportações
+conhecidas; um valor novo cai em "fora do modelo" e aparece na lista, uma
+coluna nova rejeita com a lista das desconhecidas.
+
+Implementação: `internal/portfolio/importb3mov.go` (adaptador e
+conciliação), `detectB3` em `importb3.go` (cabeçalho decide o extrato),
+`matchRecorded` em `ledger.go` (substituição por valor, com passada seca do
+replay). Validado na cópia da base real em 09/11/2026: o JCP de 111,11 de
+20/03/2025 casou com a estimativa de 130,71 e não com a parcela de 2,11 do
+mesmo dia — a regra "mesma data primeiro" da primeira versão escolhia a
+parcela errada, e por isso virou "valor mais próximo em 7 dias".
 
 ## 8. Aceite
 

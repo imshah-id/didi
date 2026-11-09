@@ -98,7 +98,7 @@ Proventos), desde out/2022. Eventos sobre ações não têm fonte estruturada:
 vêm do detector + confirmação manual. Detalhes e fatos aprendidos em
 [docs/PRD-F6-EVENTOS.md](docs/PRD-F6-EVENTOS.md).
 
-### Carteira (F11.1, F11.2, F11.3)
+### Carteira (F11.1–F11.4)
 
 ```sh
 didi portfolio add compra PETR4 100 @ 36.50 --date 2024-03-05 --fees 4.90 [--account XP]
@@ -107,6 +107,7 @@ didi portfolio add aporte 5000 --date 2024-03-01            # fluxo explícito (
 didi portfolio add venda_fracao MGLU3 --event 2675 --value 4.20 --date 2024-06-10
 didi portfolio import movimentos.csv [--reason "extrato"]   # date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
 didi portfolio import negociacao-2025.xlsx --format b3      # extrato de negociação da Área do Investidor (xlsx ou csv): compra/venda, sem custos
+didi portfolio import movimentacao-2025.xlsx --format b3    # extrato de Movimentação: proventos recebidos, transferências, leilão de frações; eventos conciliados com a base
 didi portfolio positions [--at 2024-12-30]                  # quantidade, preço médio, custo, último fechamento, valor, resultado, proventos, frações
 didi portfolio statement --from 2024-01-01                  # movimentações, eventos aplicados, proventos estimados e fluxos, com o caixa corrente
 didi portfolio income --from 2024-01-01 --by type           # proventos estimados e registrados: bruto, IRRF (JCP), líquido
@@ -134,6 +135,20 @@ vem da `especi` e do histórico de BDIs do ISIN (PRD-F11 §10.1); desde que
 a B3 pôs FIIs, Fiagros e ETFs lado a lado no BDI 14 (out/2025), uma cota
 nova é `cota` (indeterminada) até você fixar com `class`. O extrato B3 não
 traz custos: o preço médio fica sem eles até que sejam informados.
+
+Extratos da B3: `--format b3` aceita os dois extratos da Área do Investidor
+e distingue pelo cabeçalho. O de **Negociação** vira compras e vendas. O de
+**Movimentação** lista tudo o que passou pela custódia, e quase tudo a base
+já aplica por outra via, então cada tipo de linha segue uma regra de
+conciliação (PRD-F11 §7.4): proventos viram `provento_recebido` e
+substituem a estimativa do evento mais próxima em valor (até 7 dias);
+desdobros, grupamentos e bonificações são **conferidos** contra os eventos
+da base (confirmado, proposto ou ausente) em vez de lançados; leilão de
+fração vira `venda_fracao` da fração pendente; transferências entre
+corretoras se anulam em par; liquidações são puladas (vêm do extrato de
+Negociação com a data certa; `--with-trades` as lança na data de
+liquidação); Tesouro, renda fixa, subscrições e empréstimos são listados e
+pulados. Nada é estimado e nada é lançado duas vezes.
 
 As movimentações que você registra são os únicos fatos; posição, preço
 médio, caixa e resultados são **derivados a cada consulta** a partir dos

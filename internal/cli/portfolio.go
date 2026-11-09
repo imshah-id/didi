@@ -27,8 +27,12 @@ Usage: didi portfolio <subcommand> [flags]   (every subcommand takes --portfolio
       add provento_recebido TICKER --value V                 what actually arrived (replaces the estimate of that date)
       add aporte|retirada VALUE                              explicit cash flow
   cancel ID --reason R                                      nothing is deleted; the book is replayed without it
-  import FILE [--format didi|b3] [--reason R]               didi: csv with date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
-                                                            b3: trading extract of the B3 investor area (xlsx or csv), compra/venda only, no fees
+  import FILE [--format didi|b3] [--with-trades] [--reason R]
+                                                            didi: csv with date,type,isin|codneg,quantity,price,fees,value,account,note,event_id
+                                                            b3: either extract of the B3 investor area (xlsx or csv), told apart by the header:
+                                                                Negociação → compra/venda (no fees); Movimentação → incomes received, custody
+                                                                transfers out, fraction auctions; stock events and settlements are reconciled with
+                                                                the base, not recorded (--with-trades records settlements on their settlement date)
   movements [--from D] [--to D] [--all]                     recorded movements (raw)
   positions [--at D]                                        positions, average cost, valuation, cash, flows
   statement [--from D] [--to D]                             movements, applied events, income and flows with running cash
@@ -108,13 +112,14 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 		fs := a.flags("portfolio import")
 		name := fs.String("portfolio", "", "portfolio name (default principal)")
 		reason := fs.String("reason", "", "where the file comes from (audit trail)")
-		format := fs.String("format", portfolio.FormatDidi, "didi (csv of PRD-F11 §6.2) | b3 (trading extract of the B3 investor area, xlsx or csv)")
+		format := fs.String("format", portfolio.FormatDidi, "didi (csv of PRD-F11 §6.2) | b3 (Negociação or Movimentação extract of the B3 investor area, xlsx or csv)")
+		withTrades := fs.Bool("with-trades", false, "Movimentação extract: record 'Transferência - Liquidação' lines as compra/venda on the settlement date")
 		pos, ok := a.parse(fs, rest)
 		if !ok || len(pos) != 1 {
-			fmt.Fprintln(a.stderr, "usage: didi portfolio import FILE [--format didi|b3] [--portfolio P] [--reason R]")
+			fmt.Fprintln(a.stderr, "usage: didi portfolio import FILE [--format didi|b3] [--with-trades] [--portfolio P] [--reason R]")
 			return 2
 		}
-		res, err := pf.Import(ctx, portfolio.ImportParams{Portfolio: *name, Path: pos[0], Format: *format, Reason: *reason})
+		res, err := pf.Import(ctx, portfolio.ImportParams{Portfolio: *name, Path: pos[0], Format: *format, Reason: *reason, WithTrades: *withTrades})
 		if err != nil {
 			return a.fail(err)
 		}
@@ -122,9 +127,21 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 			a.emit(res)
 			return 0
 		}
-		fmt.Fprintf(a.stdout, "%s %s (%s) → %s: %d line(s) · %d movement(s) created · %d duplicate(s) · %d skipped · base revision %d\n", res.Status, res.FileName, res.Format, res.Portfolio, res.Lines, res.Created, res.Duplicates, res.Skipped, res.Revision)
-		for _, s := range res.Skipped_ {
+		label := res.Format
+		if res.Extract != "" {
+			label += " " + res.Extract
+		}
+		fmt.Fprintf(a.stdout, "%s %s (%s) → %s: %d line(s) · %d movement(s) created · %d duplicate(s) · %d skipped · %d reconciled · base revision %d\n", res.Status, res.FileName, label, res.Portfolio, res.Lines, res.Created, res.Duplicates, res.Skipped, len(res.Reconciled), res.Revision)
+		const maxSkipped = 25
+		for i, s := range res.Skipped_ {
+			if i == maxSkipped {
+				fmt.Fprintf(a.stdout, "skipped: … and %d more (use --json for the full list)\n", len(res.Skipped_)-maxSkipped)
+				break
+			}
 			fmt.Fprintln(a.stdout, "skipped:", s)
+		}
+		for _, s := range res.Reconciled {
+			fmt.Fprintln(a.stdout, "reconciled:", s)
 		}
 		for _, w := range res.Warnings {
 			fmt.Fprintln(a.stdout, "warning:", w)

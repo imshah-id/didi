@@ -27,25 +27,28 @@ const (
 
 // ImportParams describe one movements import.
 type ImportParams struct {
-	Portfolio string // name; default principal
-	Path      string
-	Format    string // didi (default) | b3
-	Reason    string // audit trail
+	Portfolio  string // name; default principal
+	Path       string
+	Format     string // didi (default) | b3 (either extract of the investor area, told apart by the header)
+	Reason     string // audit trail
+	WithTrades bool   // Movimentação extract: record 'Transferência - Liquidação' lines as compra/venda on the settlement date (PRD-F11 §7.4)
 }
 
-// CSVImportResult summarises one movements import (RF-31, RF-32).
+// CSVImportResult summarises one movements import (RF-31, RF-32, RF-42).
 type CSVImportResult struct {
 	ImportID   int64    `json:"import_id"`
 	Status     string   `json:"status"` // completed | noop
 	Format     string   `json:"format"`
+	Extract    string   `json:"extract,omitempty"` // b3: negociacao | movimentacao
 	FileName   string   `json:"file_name"`
 	SHA256     string   `json:"sha256"`
 	Portfolio  string   `json:"portfolio"`
 	Lines      int      `json:"lines"`
 	Created    int      `json:"created"`
 	Duplicates int      `json:"duplicates"` // same portfolio, date, type, ISIN, quantity, price and value already recorded
-	Skipped    int      `json:"skipped"`    // lines outside the model (other markets), listed in skipped_lines
+	Skipped    int      `json:"skipped"`    // lines outside the model, listed in skipped_lines with the reason
 	Skipped_   []string `json:"skipped_lines,omitempty"`
+	Reconciled []string `json:"reconciled,omitempty"` // Movimentação: lines matched to events, fractions or estimates already in the base
 	Warnings   []string `json:"warnings,omitempty"`
 	Revision   int64    `json:"revision"`
 	Note       string   `json:"note,omitempty"`
@@ -57,8 +60,9 @@ var csvColumns = []string{"date", "type", "isin", "codneg", "quantity", "price",
 
 // parsedRow is one movement read from a file, with its line for messages.
 type parsedRow struct {
-	line int
-	n    NewMovement
+	line    int
+	n       NewMovement
+	settled bool // Movimentação: a trade recorded on its settlement date (dedup against the trade-dated one)
 }
 
 // parsedFile is what a format adapter returns.
@@ -66,6 +70,8 @@ type parsedFile struct {
 	rows     []parsedRow
 	skipped  []string // "line N: why" for lines the model does not cover
 	warnings []string
+	lenient  bool       // a ticker that does not resolve skips the line instead of rejecting the file
+	mov      *movParsed // Movimentação extract: the steps that need the book
 }
 
 // ImportCSV imports a file in the Didi format (kept for callers of F11.1).
@@ -86,13 +92,7 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 	if format == "" {
 		format = FormatDidi
 	}
-	var kind, source string
-	switch format {
-	case FormatDidi:
-		kind, source = "portfolio_csv", SourceCSV
-	case FormatB3:
-		kind, source = "portfolio_b3", SourceB3
-	default:
+	if format != FormatDidi && format != FormatB3 {
 		return nil, fmt.Errorf("portfolio: unknown import format %q (accepted: %s, %s)", p.Format, FormatDidi, FormatB3)
 	}
 	abs, err := filepath.Abs(p.Path)
@@ -106,6 +106,28 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
 	res := &CSVImportResult{Format: format, FileName: filepath.Base(abs), SHA256: sha, Portfolio: orDefault(p.Portfolio)}
+
+	// The adapter, the import kind and the movement source.
+	var parse func() (*parsedFile, error)
+	var kind, source string
+	switch format {
+	case FormatDidi:
+		kind, source = "portfolio_csv", SourceCSV
+		parse = func() (*parsedFile, error) { return parseDidiCSV(data, res.Portfolio) }
+	case FormatB3:
+		grid, hdr, extract, err := detectB3(data)
+		if err != nil {
+			return nil, err
+		}
+		res.Extract, source = extract, SourceB3
+		if extract == ExtractNegociacao {
+			kind = "portfolio_b3"
+			parse = func() (*parsedFile, error) { return parseB3Extract(grid, hdr, res.Portfolio) }
+		} else {
+			kind = "portfolio_b3mov"
+			parse = func() (*parsedFile, error) { return parseB3Movimentacao(grid, hdr, res.Portfolio, p.WithTrades) }
+		}
+	}
 
 	var prev int64
 	err = s.db.QueryRowContext(ctx, `SELECT id FROM imports WHERE sha256 = ? AND status = 'completed' AND kind = ? ORDER BY id DESC LIMIT 1`, sha, kind).Scan(&prev)
@@ -125,19 +147,17 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 		return nil, err
 	}
 
-	var pf *parsedFile
-	switch format {
-	case FormatDidi:
-		pf, err = parseDidiCSV(data, res.Portfolio)
-	case FormatB3:
-		pf, err = parseB3Extract(data, res.Portfolio)
-	}
+	pf, err := parse()
 	if err != nil {
 		return nil, err
 	}
-	res.Lines = len(pf.rows) + len(pf.skipped)
-	res.Skipped, res.Skipped_, res.Warnings = len(pf.skipped), pf.skipped, pf.warnings
-	if len(pf.rows) == 0 {
+	deferred := 0
+	if pf.mov != nil {
+		deferred = len(pf.mov.deferred)
+	}
+	res.Lines = len(pf.rows) + len(pf.skipped) + deferred
+	res.Skipped_, res.Warnings = pf.skipped, pf.warnings
+	if len(pf.rows) == 0 && deferred == 0 {
 		return nil, fmt.Errorf("portfolio: %s: no importable line (%d skipped: %s)", res.FileName, len(pf.skipped), strings.Join(pf.skipped, "; "))
 	}
 
@@ -158,14 +178,24 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 	res.ImportID, _ = out.LastInsertId()
 
 	var created []int64
+	createdRows := map[int64]parsedRow{}
 	for _, r := range pf.rows {
 		n := r.n
 		if err := resolveInstrument(ctx, tx, &n); err != nil {
+			if pf.lenient {
+				res.Skipped_ = append(res.Skipped_, fmt.Sprintf("line %d: %s %s on %s: %v", r.line, n.Type, n.CodNeg, n.TradeDate, err))
+				continue
+			}
 			return nil, fmt.Errorf("line %d: %w", r.line, err)
 		}
 		dup, err := isDuplicate(ctx, tx, book.ID, res.ImportID, n)
 		if err != nil {
 			return nil, err
+		}
+		if !dup && r.settled {
+			if dup, err = isSettledDuplicate(ctx, tx, book.ID, res.ImportID, n); err != nil {
+				return nil, err
+			}
 		}
 		if dup {
 			res.Duplicates++
@@ -177,10 +207,27 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 			return nil, fmt.Errorf("line %d: %w", r.line, err)
 		}
 		created = append(created, id)
+		createdRows[id] = r
 	}
-	res.Created = len(created)
 	if _, err := replay(ctx, tx, book.ID, farFuture); err != nil {
 		return nil, err
+	}
+	if pf.mov != nil {
+		more, err := s.reconcileMov(ctx, tx, book.ID, res, pf, source, createdRows)
+		if err != nil {
+			return nil, err
+		}
+		created = append(created, more...)
+		if len(more) > 0 {
+			if _, err := replay(ctx, tx, book.ID, farFuture); err != nil {
+				return nil, err
+			}
+		}
+	}
+	res.Created = len(created)
+	res.Skipped = len(res.Skipped_)
+	if res.Created == 0 && res.Duplicates == 0 {
+		return nil, fmt.Errorf("portfolio: %s: no importable line (%d skipped: %s)", res.FileName, res.Skipped, strings.Join(res.Skipped_, "; "))
 	}
 
 	stored, err := s.preserve(abs, sha)
@@ -204,11 +251,14 @@ func (s *Service) Import(ctx context.Context, p ImportParams) (*CSVImportResult,
 		}
 	}
 	for _, id := range created {
-		if err := logChange(ctx, tx, id, "created", nil, map[string]any{"source": source, "format": format, "file": res.FileName, "import_id": res.ImportID}, p.Reason, res.Revision); err != nil {
+		if err := logChange(ctx, tx, id, "created", nil, map[string]any{"source": source, "format": format, "extract": res.Extract, "file": res.FileName, "import_id": res.ImportID}, p.Reason, res.Revision); err != nil {
 			return nil, err
 		}
 	}
 	res.Note = fmt.Sprintf("%d lines, %d movements created, %d duplicates, %d skipped", res.Lines, res.Created, res.Duplicates, res.Skipped)
+	if len(res.Reconciled) > 0 {
+		res.Note += fmt.Sprintf(", %d reconciled", len(res.Reconciled))
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE imports SET finished_at = ?, status = 'completed', stored_path = ?, revision = ?, accepted = ?, duplicated = ?, note = ? WHERE id = ?`,
 		store.Now(), stored, res.Revision, res.Created, res.Duplicates, res.Note, res.ImportID); err != nil {
 		return nil, err
