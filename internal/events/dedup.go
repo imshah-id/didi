@@ -11,9 +11,10 @@ import (
 // DedupResult reports a Dedup pass.
 type DedupResult struct {
 	Groups    int           `json:"duplicate_groups"`
-	Cancelled int           `json:"cancelled"`
+	Cancelled int           `json:"cancelled"`           // exact duplicates
+	Refiled   int           `json:"refilings_cancelled"` // lines replaced by a refiling of the same act (PRD-F6 §6)
 	Revision  int64         `json:"revision"`
-	Suspects  []NearDupPair `json:"near_duplicates"` // same ISIN/com/payment, values within 0.01%: left for a person
+	Suspects  []NearDupPair `json:"near_duplicates"` // what the rules do not decide: left for a person
 }
 
 // NearDupPair is two confirmed events that are probably the same one with a
@@ -26,12 +27,15 @@ type NearDupPair struct {
 	ValueA      string     `json:"value_a"`
 	EventB      int64      `json:"event_b"`
 	ValueB      string     `json:"value_b"`
+	Note        string     `json:"note"`
 }
 
 // Dedup cancels exact duplicates among confirmed source events (same ISIN,
-// com date and gross value from different documents), keeping the earliest,
-// and lists near-duplicates for manual review. It exists to clean bases
-// loaded before the import learned to skip repeated filings.
+// com date and gross value from different documents), keeping the earliest;
+// applies the refiling rule of PRD-F6 §6 to every act filed under more than
+// one form version; and lists what neither rule decides for manual review.
+// It exists to clean bases loaded before the import learned both rules, and
+// is idempotent.
 func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -93,8 +97,25 @@ func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
 		}
 	}
 
-	// Near-duplicates: same ISIN, com date and payment date, values within
-	// 0.01% but not equal.
+	// Refilings of the same act under a new protocol (PRD-F6 §6).
+	keys, err := refileKeysWithVersions(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	refiled, suspects, err := resolveRefilings(ctx, tx, keys)
+	if err != nil {
+		return nil, err
+	}
+	res.Refiled = len(refiled)
+	res.Suspects = append(res.Suspects, suspects...)
+	listed := map[[2]int64]bool{}
+	for _, p := range suspects {
+		listed[[2]int64{p.EventA, p.EventB}] = true
+	}
+
+	// Near-duplicates the refiling rule cannot see (same form version, or no
+	// document): same ISIN, com date and payment date, values within 0.01%
+	// but not equal.
 	near, err := tx.QueryContext(ctx, `
 		SELECT a.isin, a.com_date, COALESCE(a.payment_date,''), a.id, a.value, b.id, b.value
 		FROM events a JOIN events b ON a.isin = b.isin AND a.com_date = b.com_date
@@ -113,9 +134,13 @@ func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
 			near.Close()
 			return nil, err
 		}
+		if listed[[2]int64{p.EventA, p.EventB}] {
+			continue
+		}
 		p.ComDate, _ = civil.Parse(com)
 		p.PaymentDate, _ = civil.Parse(pay)
 		p.ValueA, p.ValueB = FormatValue(va), FormatValue(vb)
+		p.Note = "same ISIN, com and payment dates, values within 0.01%: same form version or no document, so the refiling rule does not apply"
 		res.Suspects = append(res.Suspects, p)
 	}
 	near.Close()
@@ -124,9 +149,15 @@ func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res.Cancelled > 0 {
+	if res.Cancelled > 0 || res.Refiled > 0 {
 		if res.Revision, err = store.BumpRevision(ctx, tx); err != nil {
 			return nil, err
+		}
+		if len(refiled) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE events SET revision = ? WHERE id IN (`+placeholders(len(refiled))+`)`,
+				append([]any{res.Revision}, idsToAny(refiled)...)...); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return res, tx.Commit()

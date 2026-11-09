@@ -34,7 +34,7 @@ Usage: didi events <subcommand> [flags]
   replace ID <same flags as add>                         cancel ID and record a corrected event in its place
   cancel ID --reason R
   coverage                                               what the events base holds
-  dedup                                                  cancel exact duplicates across filings; list near-duplicates for review
+  dedup                                                  cancel exact duplicates across filings and lines replaced by a refiling of the same act; list what is left for review
   import-csv FILE --reason R                             confirmed manual events from a CSV (FII rendimentos, gaps the sources lack)
 
 Adjusted series: didi adjusted TICKER [--from D] [--to D] [--mode all|stock] [--strict] [--all]
@@ -105,10 +105,11 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 			a.emit(res)
 			return 0
 		}
-		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d event(s) cancelled, base revision %d\n", res.Groups, res.Cancelled, res.Revision)
+		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, base revision %d\n",
+			res.Groups, res.Cancelled, res.Refiled, res.Revision)
 		for _, p := range res.Suspects {
-			fmt.Fprintf(a.stdout, "near-duplicate %s com %s pay %s: #%d %s vs #%d %s — review manually (didi events cancel ID --reason ...)\n",
-				p.ISIN, p.ComDate, p.PaymentDate, p.EventA, p.ValueA, p.EventB, p.ValueB)
+			fmt.Fprintf(a.stdout, "review %s com %s pay %s: #%d %s vs #%d %s — %s (didi events cancel ID --reason ...)\n",
+				p.ISIN, p.ComDate, p.PaymentDate, p.EventA, p.ValueA, p.EventB, p.ValueB, p.Note)
 		}
 		return 0
 	case "-h", "--help", "help":
@@ -214,8 +215,8 @@ func (a *app) printEventsUpdate(rep *eventsUpdateReport) {
 	if d := rep.Documents; d != nil {
 		fmt.Fprintf(a.stdout, "documents: considered %d · fetched %d · imported %d · pending %d · unavailable %d · skipped %d\n",
 			d.Considered, d.Fetched, d.Imported, d.Pending, d.Unavailable, d.Skipped)
-		fmt.Fprintf(a.stdout, "events: created %d · cancelled (reapresentação) %d · orphan ISIN %d · ex dates filled %d · base revision %d\n",
-			d.EventsCreated, d.EventsCancelled, d.Orphans, rep.ExDates, d.Revision)
+		fmt.Fprintf(a.stdout, "events: created %d · cancelled (reapresentação) %d · replaced by a refiling of the same act %d · repeated lines %d · orphan ISIN %d · ex dates filled %d · base revision %d\n",
+			d.EventsCreated, d.EventsCancelled, d.EventsRefiled, d.EventsDuplicate, d.Orphans, rep.ExDates, d.Revision)
 		if d.Pending > 0 {
 			fmt.Fprintln(a.stdout, "see: didi events pending")
 		}

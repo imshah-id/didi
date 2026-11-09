@@ -350,7 +350,11 @@ Decisões tomadas na implementação, dentro dos defaults:
 - A estimativa de proventos herda a qualidade da base de eventos: pares
   quase-duplicados ainda `confirmado` (ex.: PETR4 #3564/#3738, #3903/#3950
   com valores 0,1 % diferentes) contam duas vezes até serem resolvidos em
-  `didi events dedup`/`cancel`.
+  `didi events dedup`/`cancel`. **Resolvido em 09/11/2026** pela regra de
+  reapresentação entre protocolos do PRD-F6 §6: a importação e
+  `didi events dedup` cancelam a linha da versão anterior do mesmo ato
+  (279 na base real), e só os pares que a regra não decide ficam para
+  revisão manual.
 
 ### 7.2 F11.2 — entregue em 08/11/2026
 

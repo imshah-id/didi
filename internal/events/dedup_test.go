@@ -67,24 +67,41 @@ func TestDedupExistingBase(t *testing.T) {
 		VALUES ('BRPETRACNOR1', 'provento_dinheiro', ?, '2024-01-04', '2024-02-01', 29642143611, 'R$', 'confirmado', 'cvm_ipe', 1, 2, 'now')`, com.String())
 	e.db.Exec(`INSERT INTO events(isin, type, com_date, ex_date, payment_date, value, currency, status, source, document_id, line_no, created_at)
 		VALUES ('BRPETRACNOR1', 'provento_dinheiro', ?, '2024-01-04', '2024-02-01', 29642144000, 'R$', 'confirmado', 'cvm_ipe', 2, 2, 'now')`, com.String())
+	// A refiling of another act under a new protocol with a higher version
+	// (PRD-F6 §6): version 2 replaces the closest version-1 line; the other
+	// version-1 line (12% away) is left for review.
+	e.db.Exec(`INSERT INTO event_documents(id, source, protocol, version, cnpj, company, category, link, status) VALUES (4, 'cvm_ipe', '400', 2, '33', 'X', 'Relatório Proventos', 'l', 'imported')`)
+	for _, r := range []struct {
+		doc   int64
+		value int64
+	}{{1, 100000000000}, {1, 112000000000}, {4, 100500000000}} {
+		e.db.Exec(`INSERT INTO events(isin, type, approval_date, com_date, ex_date, value, currency, status, source, document_id, line_no, created_at)
+			VALUES ('BRPETRACNOR1', 'provento_dinheiro', '2024-02-01', '2024-02-05', '2024-02-06', ?, 'R$', 'confirmado', 'cvm_ipe', ?, (SELECT COUNT(*) + 1 FROM events WHERE document_id = ?), 'now')`, r.value, r.doc, r.doc)
+	}
 
 	res, err := e.ev.Dedup(e.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Groups != 1 || res.Cancelled != 2 || res.Revision != 2 {
+	if res.Groups != 1 || res.Cancelled != 2 || res.Refiled != 1 || res.Revision != 2 {
 		t.Fatalf("dedup: %+v", *res)
 	}
-	if len(res.Suspects) != 1 || res.Suspects[0].ValueA != "0.29642143611" || res.Suspects[0].ValueB != "0.29642144000" {
+	if len(res.Suspects) != 2 || res.Suspects[0].ValueA != "1.12000000000" || res.Suspects[0].ValueB != "1.00500000000" ||
+		res.Suspects[1].ValueA != "0.29642143611" || res.Suspects[1].ValueB != "0.29642144000" {
 		t.Errorf("near-duplicates: %+v", res.Suspects)
 	}
 	live, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
-	if len(live.Events) != 3 { // one kept of the triple + the two near-duplicates (left to a person)
+	if len(live.Events) != 5 { // one kept of the triple + the two near-duplicates (left to a person) + 1.12 + 1.005
 		t.Errorf("live events: %d", len(live.Events))
 	}
 	cancelled, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1", Statuses: []string{events.StatusCancelled}})
-	if len(cancelled.Events) != 2 || cancelled.Events[0].SupersededBy == nil {
+	if len(cancelled.Events) != 3 || cancelled.Events[0].SupersededBy == nil {
 		t.Errorf("cancelled: %+v", cancelled.Events)
+	}
+	for _, ev := range cancelled.Events {
+		if ev.ValueText == "1.00000000000" && (ev.SupersededBy == nil || ev.Revision == nil || *ev.Revision != 2) {
+			t.Errorf("refiled line: %+v", ev)
+		}
 	}
 	// Idempotent.
 	again, _ := e.ev.Dedup(e.ctx)

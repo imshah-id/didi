@@ -90,7 +90,10 @@ didi adjusted PETR4 --from 2024-01-01 [--mode stock] [--strict]   # série ajust
 Regras: a série bruta nunca muda; só eventos **confirmados** entram no
 ajuste; eventos de fonte nunca são editados — uma correção cria um evento
 manual e cancela o anterior com ponteiro entre eles; uma reapresentação da
-companhia substitui os eventos da versão anterior, que ficam `cancelado`;
+companhia (mesmo ato, versão maior do formulário, sob o mesmo protocolo ou
+outro) substitui linha a linha os eventos da versão anterior, que ficam
+`cancelado` apontando para a nova; `didi events dedup` aplica as mesmas
+regras a uma base carregada antes delas e lista o que sobra para revisão;
 toda ação manual exige `--reason` e vai para a trilha de auditoria.
 
 Fonte: Portal de Dados Abertos da CVM (índice IPE + PDFs do Formulário de

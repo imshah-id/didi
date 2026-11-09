@@ -257,9 +257,10 @@ próprio antes de começar.
 >   (30/12/2025) cadastrada à mão, 76 pares quase-duplicados resolvidos.
 > - **Pendências:** RF-20 (FRE como propostas) adiada — exige o FCA para
 >   ligar CNPJ a ISIN; regra de "conflito" do PRD §6 (mesmo ISIN e data-com,
->   valor diferente) **não vale** e deve ser reescrita: um anúncio traz
->   vários proventos com a mesma data-com; 112 stubs da CVM só serão
->   resolvidos se a fonte publicar o documento completo.
+>   valor diferente) **não vale** — reescrita em 09/11/2026 como regra de
+>   reapresentação entre protocolos (ver estado de 09/11/2026 na Fase 11);
+>   112 stubs da CVM só serão resolvidos se a fonte publicar o documento
+>   completo.
 
 ### Fase 7 — Integração com a plataforma
 
@@ -413,6 +414,29 @@ próprio antes de começar.
 > do resultado fecha ao centavo; TWR +35,5 % vs CDI +39,2 % em 670 datas
 > comuns; modo `none` vs BOVA11 em 463 datas; real clipado ao IPCA de set/26.
 
+> **Estado (09/11/2026, fim do dia): regra de reapresentação entre
+> protocolos (PRD-F6 §6)** — a regra de "conflito por mesmo ISIN e data-com"
+> foi reescrita após medição na base real: as quase-duplicatas são o mesmo
+> ato (ISIN, data de aprovação, data-com) reapresentado sob **outro
+> protocolo com versão maior** do formulário, com o valor corrigido
+> (atualização monetária, cronograma). A linha da versão maior substitui a
+> da menor pelo **valor mais próximo**, um para um por versão, em até 10 %;
+> a data de pagamento fica fora da chave; mesma versão sob protocolos
+> diferentes são formulários distintos e ambos valem; acima de 10 % fica
+> para decisão humana. Aplicada em `ImportDocumentFile` (qualquer ordem de
+> chegada; versão menor que chegue depois nasce `cancelado`) e em
+> `didi events dedup` (`refilings_cancelled`; `near_duplicates` lista só o
+> que a regra não decide). Uma linha repetida exatamente por versão
+> posterior conta como restabelecida nessa versão. 97 testes. Binário
+> 0.14.0. Validado na cópia da base: 279 eventos cancelados (118 com
+> diferença ≤ 0,1 %, 129 ≤ 1 %, 27 ≤ 5 %, 5 ≤ 10 %; em todos a versão
+> maior foi entregue depois), 18 pares deixados para revisão (diferenças
+> de 10,8 % a 82 %), segunda execução `noop`; PETR4 #3564/#3738, #3903/#3950
+> e MGLU3 #325/#455 resolvidos; a estimativa de MGLU3 em 05/05/2025 passou a
+> ser uma só. **Pendência:** a base principal ainda precisa de
+> `didi events dedup` uma vez (ou de `didi events update`, que aplica a
+> regra só aos documentos novos).
+>
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio
 > import --format b3` passa a aceitar também o extrato de **Movimentação**
 > da Área do Investidor (detectado pelo cabeçalho; `kind=portfolio_b3mov`),

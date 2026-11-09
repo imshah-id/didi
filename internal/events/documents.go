@@ -43,6 +43,7 @@ type ProcessResult struct {
 	EventsCreated   int      `json:"events_created"`
 	EventsCancelled int      `json:"events_cancelled"`
 	EventsDuplicate int      `json:"events_duplicate"` // lines repeating an event imported from an earlier filing
+	EventsRefiled   int      `json:"events_refiled"`   // events replaced by a refiling of the same act under a new protocol (PRD-F6 §6)
 	Orphans         int      `json:"orphan_events"`    // ISIN not present in the quote base
 	Revision        int64    `json:"revision"`
 	Pendings        []string `json:"pendings,omitempty"`
@@ -126,6 +127,7 @@ func (s *Service) ProcessDocuments(ctx context.Context, o ProcessOptions) (*Proc
 			res.EventsCreated += r.EventsCreated
 			res.EventsCancelled += r.EventsCancelled
 			res.EventsDuplicate += r.Duplicates
+			res.EventsRefiled += r.Refiled
 			res.Orphans += r.Orphans
 		}
 	}
@@ -140,6 +142,7 @@ type DocumentResult struct {
 	EventsCreated   int
 	EventsCancelled int
 	Duplicates      int // lines already present from an earlier filing
+	Refiled         int // events of another protocol replaced by this document's lines, or this document's lines born cancelled (PRD-F6 §6)
 	Orphans         int
 }
 
@@ -276,16 +279,34 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 	}
 	res.EventsCancelled = cancelled
 
+	// The same act refiled under another protocol (PRD-F6 §6): the highest
+	// form version wins, line by line, whichever order the filings arrive.
+	var keys []refileKey
+	for _, ln := range rep.Lines {
+		keys = append(keys, refileKey{isin: ln.ISIN, approval: dateKey(rep.ApprovalDate), com: dateKey(rep.LastDateWith)})
+	}
+	refiled, _, err := resolveRefilings(ctx, tx, keys)
+	if err != nil {
+		return nil, err
+	}
+	res.Refiled = len(refiled)
+
 	rev, err := store.Revision(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	if res.EventsCreated > 0 || cancelled > 0 {
+	if res.EventsCreated > 0 || cancelled > 0 || len(refiled) > 0 {
 		if rev, err = store.BumpRevision(ctx, tx); err != nil {
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE events SET revision = ? WHERE document_id = ?`, rev, docID); err != nil {
 			return nil, err
+		}
+		if len(refiled) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE events SET revision = ? WHERE id IN (`+placeholders(len(refiled))+`)`,
+				append([]any{rev}, idsToAny(refiled)...)...); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, id := range newIDs {
@@ -294,8 +315,13 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 		}
 	}
 	var note any
-	if res.Duplicates > 0 {
+	switch {
+	case res.Duplicates > 0 && res.Refiled > 0:
+		note = fmt.Sprintf("%d of %d line(s) repeat events already imported from an earlier filing; %d event(s) replaced as a refiling of the same act", res.Duplicates, len(rep.Lines), res.Refiled)
+	case res.Duplicates > 0:
 		note = fmt.Sprintf("%d of %d line(s) repeat events already imported from an earlier filing", res.Duplicates, len(rep.Lines))
+	case res.Refiled > 0:
+		note = fmt.Sprintf("%d event(s) replaced as a refiling of the same act under another protocol", res.Refiled)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE event_documents SET status = 'imported', note = ?, sha256 = ?, stored_path = ?, size_bytes = ?, parsed_json = ?, imported_at = ? WHERE id = ?`,
 		note, sum, path, size, parsedJSON, store.Now(), docID); err != nil {
@@ -376,6 +402,14 @@ func (s *Service) supersedeOlder(ctx context.Context, tx *sql.Tx, docID int64, p
 		}
 	}
 	return cancelled, nil
+}
+
+// dateKey renders a date as the events table stores it ("" when unknown).
+func dateKey(d civil.Date) string {
+	if d.IsZero() {
+		return ""
+	}
+	return d.String()
 }
 
 // inferType returns the cash subtype only when the linked document's text

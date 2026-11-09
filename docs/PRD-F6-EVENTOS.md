@@ -162,6 +162,12 @@ Uma versão nova do mesmo protocolo substitui os eventos da anterior na
 consulta, mas a anterior permanece com status `cancelado` apontando para a
 sucessora. Nunca há atualização in loco. A revisão da base incrementa.
 
+Na prática a CVM quase nunca repete o protocolo: a reapresentação chega sob
+protocolo novo, com a versão do formulário incrementada. Esse caso segue a
+regra de reapresentação entre protocolos do §6 (mesmo ISIN, aprovação e
+data-com; pareamento pelo valor mais próximo em até 10 %), com o mesmo
+efeito: a anterior fica `cancelado` apontando para a sucessora.
+
 ### RF-14 — Detector de eventos sobre ações
 
 Varrer, por instrumento, os pares de observações consecutivas e sinalizar
@@ -240,9 +246,34 @@ novas e `originals/cvm/`.
 - Data ex derivada é marcada como tal; se a CVM ou o usuário informar a data
   ex, ela prevalece.
 - Subtipo desconhecido é devolvido como desconhecido.
-- Dois eventos confirmados para o mesmo ISIN, data-com e valor são
-  duplicata; mesmo ISIN e data-com com valor diferente são **conflito**,
-  tratado como em RF-02: o existente vale até resolução explícita.
+- **Mesma data-com não é conflito.** Um anúncio traz vários proventos com a
+  mesma data-com (dividendo e JCP, parcelas com pagamentos distintos). A
+  regra original deste parágrafo ("mesmo ISIN e data-com com valor diferente
+  é conflito, o existente vale") **não vale** e foi substituída pelas três
+  seguintes em 09/11/2026, depois de medida contra a base real (§8.1).
+- **Duplicata.** Mesmo ISIN, data-com e valor bruto vindos de documentos
+  diferentes são a mesma linha repetida (a companhia refaz o formulário a
+  cada mudança de cronograma): a repetição é contada e não cria evento; o
+  primeiro importado vale.
+- **Reapresentação entre protocolos.** O formulário de proventos é a
+  declaração de um ato societário; quando a companhia o refaz, o IPE atribui
+  **outro protocolo** e a própria companhia incrementa a **versão** do
+  formulário. Dois eventos confirmados do mesmo ato — mesmo **ISIN, data de
+  aprovação e data-com** — vindos de protocolos diferentes com versões
+  diferentes são a mesma linha reapresentada quando os valores diferem em
+  até **10 %**: a linha da versão maior substitui a da menor, pareando pelo
+  **valor mais próximo**, um para um por versão. A anterior fica `cancelado`
+  com `superseded_by`; a nova aponta `supersedes_id`; a revisão incrementa.
+  A data de pagamento **não** entra na chave: mudar o cronograma é o motivo
+  usual da reapresentação. A regra vale na importação (qualquer ordem de
+  chegada: uma versão menor que chegue depois já nasce `cancelado`) e em
+  `didi events dedup` para bases carregadas antes dela.
+- **O que a regra não decide.** Mesma versão sob protocolos diferentes são
+  formulários distintos do mesmo dia (dividendo num, JCP noutro): ambos
+  valem. Linha da versão menor sem par em até 10 % na versão maior fica
+  `confirmado` e é listada por `didi events dedup` para decisão humana
+  (`didi events cancel`). Eventos manuais e do detector nunca entram nesse
+  pareamento.
 
 ## 7. Desenho técnico proposto
 
@@ -304,6 +335,7 @@ Proventos) e 110 PDFs; cada um alterou o desenho ou um default acima.
 | 110 documentos de 2022–2023 são **stubs de 2.048 bytes** (só a página "Índice"), servidos assim de forma consistente pela CVM | Pendentes com nota explícita; não há o que extrair |
 | Valores ≥ R$ 1.000 vêm sem separador de milhar (`1412,87700000000`; debêntures e ações de alto valor unitário) | Regex de valor aceita inteiros sem pontos |
 | Companhias **refazem o formulário** a cada mudança de cronograma, repetindo os mesmos proventos sob protocolos novos (431 de 2.346 eventos na carga 2025–2026); e corrigem valores na 11ª casa em reapresentações (42 pares) | Importação pula `(ISIN, data-com, valor)` já confirmado; `didi events dedup` saneia e lista quase-duplicatas. A regra de "conflito por mesmo ISIN e data-com" do §6 **não vale**: um anúncio traz vários proventos distintos com a mesma data-com |
+| **(09/11/2026)** Medido na base completa (4.250 eventos confirmados): entre pares do mesmo ISIN, aprovação e data-com vindos de protocolos diferentes, 272 diferem em até 1 %, 27 entre 1 e 5 %, 5 entre 5 e 10 %, e em 97 % deles a versão maior foi entregue depois. Nem o protocolo do formulário nem o documento societário vinculado se repetem na reapresentação (a companhia publica outro aviso), e a data de pagamento muda em parte delas (placeholders como 31/12 trocados pela data real). Formulários distintos do mesmo dia têm a **mesma versão** (WEG, Telefônica, Kepler Weber) | Chave da reapresentação entre protocolos = `(ISIN, aprovação, data-com)` + versão maior; pareamento pelo valor mais próximo em até 10 %; data de pagamento fora da chave; mesma versão nunca substitui (§6). Os pares acima de 10 % (ex.: ALLD 48,12 → 14,40 no mesmo dia) ficam para decisão humana |
 | Vários proventos com a mesma data ex | Um único fator `(Pcom − ΣD)/Pcom` por data ex, convenção de mercado, em vez de fatores multiplicados |
 
 Prova do parser: **107/108 relatórios** extraídos sem pendência (99 %; meta ≥ 95 %).
@@ -368,6 +400,15 @@ Prova do parser: **107/108 relatórios** extraídos sem pendência (99 %; meta �
 | **Evento proposto** | Evento sugerido pelo detector ou importado de fonte sem ISIN; não entra no ajuste até confirmação. |
 
 ## 14. Evolução
+
+**09/11/2026 — regra de reapresentação entre protocolos (§6).** A regra de
+conflito original foi substituída depois que a carteira (PRD-F11) passou a
+estimar proventos a partir dos eventos e os pares quase-duplicados ainda
+`confirmado` (PETR4 #3564/#3738, #3903/#3950; MGLU3 #325/#455) contavam
+duas vezes. `ImportDocumentFile` aplica a regra a cada documento e
+`didi events dedup` à base inteira; o resultado da importação ganhou
+`events_refiled`, e o de `dedup` ganhou `refilings_cancelled` e passou a
+listar em `near_duplicates` só o que a regra não decide.
 
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
