@@ -118,6 +118,13 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 				t.Errorf("%s description lacks the no-advice caveat (ADR-0001)", tl.Name)
 			}
 		}
+		// PRD-F12 §5: the tools that answer "what did it pay?" say that FII,
+		// BDR and ETF distributions come only from the manual CSV import.
+		if tl.Name == "get_corporate_events" || tl.Name == "get_adjusted_history" || tl.Name == "get_signals" {
+			if !strings.Contains(tl.Description, "import-csv") {
+				t.Errorf("%s description lacks the manual-import note (PRD-F12 §5)", tl.Name)
+			}
+		}
 		// ADR-0002 decorrência (b): portfolio tools carry their own caveat.
 		if strings.HasPrefix(tl.Name, "get_portfolio_") {
 			if !strings.Contains(tl.Description, "PORTFOLIO SEMANTICS") || !strings.Contains(tl.Description, "NO RECOMMENDATIONS") {

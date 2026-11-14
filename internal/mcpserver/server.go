@@ -40,7 +40,14 @@ var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
 	"Type 'provento_dinheiro' is a cash distribution whose kind (dividend vs. JCP) the source did not state; values are GROSS per unit, before tax.",
 	"The adjusted series is a DERIVED view recomputed from confirmed events; it changes with the base 'revision'. No reinvestment, no tax: it is not total return.",
 	"Cash-event coverage from the CVM starts in October 2022; earlier periods are covered only by manual entries.",
+	ManualEventsNote,
 }, " ")
+
+// ManualEventsNote (PRD-F12 §5) keeps an assistant from reading "no
+// automatic source" as "not supported": FII, BDR and ETF distributions enter
+// the base through the F6.2 CSV import, which is a CLI command, not a tool.
+const ManualEventsNote = "Distributions of FIIs, BDRs and ETFs have NO automatic source: they exist in the base only if the user imported them (CLI: `didi events import-csv FILE --reason R`). " +
+	"For those instruments, no events means 'not imported', not 'paid nothing'; say so instead of calling them unsupported."
 
 // Caveats is the semantic preamble shared by the price-returning tools.
 var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
@@ -57,7 +64,7 @@ const PortfolioCaveat = "PORTFOLIO SEMANTICS: these are the user's own records (
 func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *portfolio.Service, version string) *mcp.Server {
 	instructions := "Didi serves a LOCAL base of B3 (Brazilian exchange) daily historical quotes imported from COTAHIST files. " +
 		"Coverage depends on what the user has imported: always check get_coverage or the 'instruments' field of a response before concluding that data does not exist. " +
-		Caveats + " " + AdviceCaveat
+		Caveats + " " + ManualEventsNote + " " + AdviceCaveat
 	if pf != nil {
 		instructions += " The user's portfolio (movements they recorded) is available through the get_portfolio_* tools; " + PortfolioCaveat
 	}
@@ -241,7 +248,7 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *por
 		Annotations: readOnly,
 		Description: "Factual, dated conditions of one ticker, each with value, unit, as_of date, window and source: last_close, days_since_last_observation, return_21d/63d/126d/252d/ytd, distance_from_sma_21/50/200, realized_volatility_21d/63d, drawdown_from_peak (with peak date), distance_from_52w_high/low and at_52w_high/low, trailing_distributions_12m, trailing_yield_12m, last_distribution, upcoming_payments. " +
 			"Signals that cannot be computed are listed in 'unavailable' with the reason. Names describe conditions, never actions; do not combine them into a verdict, a score or a 'buy/sell signal' — report them as facts with their dates. " +
-			"Returns/averages/volatility/drawdown come from the event-adjusted series; prices, 52-week extremes and yield from raw prices. A ticker with more than one series (BDI) needs 'codbdi'. " + AdviceCaveat,
+			"Returns/averages/volatility/drawdown come from the event-adjusted series; prices, 52-week extremes and yield from raw prices. A ticker with more than one series (BDI) needs 'codbdi'. " + ManualEventsNote + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in signalsIn) (*mcp.CallToolResult, *signals.Result, error) {
 		p := signals.Params{CodNeg: in.CodNeg, TpMerc: in.TpMerc, CodBDI: in.CodBDI}
 		var err error

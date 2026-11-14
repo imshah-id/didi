@@ -180,7 +180,7 @@ func (s *Service) EventsCoverage(ctx context.Context) (*Coverage, error) {
 		KnownGaps: []string{
 			"Cash distributions (dividends, JCP) are structured at the CVM only since October 2022; January 2021 to September 2022 has no source in this base unless entered manually.",
 			"Stock events (splits, reverse splits, bonuses) have no structured source since the 2024 FRE; they come from the price detector plus manual confirmation.",
-			"FIIs, BDRs and ETFs distributions are out of scope for now; only equity ISINs are cross-checked against the quote base.",
+			"Distributions of FIIs, BDRs and ETFs have no automatic source: they are in this base only if imported manually (`didi events import-csv`). Absence of events for them means 'not imported', not 'paid nothing'. Only equity ISINs are cross-checked against the CVM documents.",
 		}}
 	rows, err := s.db.QueryContext(ctx, `SELECT source, type, status, COUNT(*) FROM events GROUP BY source, type, status ORDER BY source, type, status`)
 	if err != nil {

@@ -192,6 +192,12 @@ func TestImportIndexAndDocuments(t *testing.T) {
 	if cov.Orphans != 1 || cov.FirstComDate != com || len(cov.Documents) == 0 || len(cov.IndexImports) != 2 {
 		t.Errorf("coverage: %+v", *cov)
 	}
+	// PRD-F12 §5: the FII/BDR/ETF gap points at the manual import instead of
+	// declaring those instruments out of scope.
+	gaps := strings.Join(cov.KnownGaps, " ")
+	if !strings.Contains(gaps, "import-csv") || strings.Contains(gaps, "out of scope") {
+		t.Errorf("known_gaps should name the CSV import path: %q", cov.KnownGaps)
+	}
 }
 
 func TestReapresentationSupersedes(t *testing.T) {

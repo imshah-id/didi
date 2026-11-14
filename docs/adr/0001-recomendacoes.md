@@ -1,6 +1,6 @@
 # ADR-0001 — Recomendações de investimento
 
-**Status:** aceita (08/11/2026) — decorrências (a), (b) e (c) aplicadas no mesmo dia; (b) = [PRD-F8-SINAIS.md](../PRD-F8-SINAIS.md), `didi signals` / `get_signals`  
+**Status:** aceita (08/11/2026) — decorrências (a), (b) e (c) aplicadas no mesmo dia; (b) = [PRD-F8-SINAIS.md](../PRD-F8-SINAIS.md), `didi signals` / `get_signals` · [Emenda 1](#emenda-1--triagem-por-sinais-14112026) proposta em 14/11/2026, aguardando aceite  
 **Decisores:** Paulo Bortolotti  
 **Contexto técnico:** Didi v0.4.0 — base de cotações, eventos corporativos,
 série ajustada e indicadores, acessível por CLI, MCP, HTTP e `pkg/didi`.
@@ -94,6 +94,75 @@ Regras:
 - Se, na prática, o assistente ignorar a moldura e recomendar mesmo assim,
   a resposta é endurecer as instruções do servidor, não mover o juízo para
   dentro do Didi.
+
+## Emenda 1 — Triagem por sinais (14/11/2026)
+
+**Status:** proposta, aguardando aceite · **Motivo:**
+[PRD-F12-TRIAGEM.md](../PRD-F12-TRIAGEM.md).
+
+### Contexto
+
+A regra 2 proíbe "score, nota ou rating que combine sinais". Ela foi escrita
+quando todo sinal era consultado por ticker e não diz nada sobre uma
+consulta que percorre **vários instrumentos** com o mesmo sinal. Em
+14/11/2026 um assistente, pedido a montar uma carteira de dividendos,
+declarou que não havia como partir da base e que precisaria consultar
+ticker a ticker. Na prática isso leva o assistente a escolher de memória os
+papéis que vai consultar: o universo passa a ser um juízo implícito e não
+declarado, que é o que esta ADR quer evitar.
+
+Falta dizer se filtrar e ordenar instrumentos por sinal é "agregação em
+veredito".
+
+### Decisão
+
+Não é, dentro dos limites abaixo. A regra 2 passa a ler-se com este
+complemento:
+
+> **2-A. Triagem.** O Didi pode devolver o conjunto de instrumentos que
+> satisfaz critérios sobre sinais, desde que:
+>
+> 1. cada critério compare **um** sinal com um limiar **informado por quem
+>    chama**; critérios combinam-se apenas por conjunção (E);
+> 2. a ordenação use **no máximo um** sinal, pedido pelo chamador e repetido
+>    na resposta; sem pedido, a ordem é neutra (alfabética por ticker);
+> 3. o Didi não ofereça limiares, critérios, listas ou combinações prontas,
+>    em nenhuma porta, nem como exemplo executável na descrição das tools;
+> 4. a resposta declare o universo avaliado e conte, com o motivo, os
+>    instrumentos **não avaliados** por falta de dado — ausência não é zero
+>    nem reprovação;
+> 5. nomes de comandos, tools, parâmetros e campos sigam a regra 1; ficam
+>    também proibidos `top`, `best`, `worst`, `rank`, `ranking`, `pick` e
+>    `winner`.
+
+Continua vedado, sem exceção: ordenar por mais de um sinal, ponderar
+sinais, expressões aritméticas entre sinais, contagem de "critérios
+atendidos" e qualquer número que resuma vários sinais em um.
+
+### Por quê
+
+- Um filtro sobre um sinal datado é uma pergunta factual com resposta
+  verificável ("quais papéis têm yield 12 m ≥ 6 % em 06/11?"). O juízo está
+  na escolha do critério, e o item 1 o mantém com quem chama.
+- A linha entre consulta e veredito é a **combinação**: um sinal ordena
+  fatos; dois sinais ponderados ordenam preferências.
+- A ordem neutra por padrão (item 2) e a proibição de listas prontas (item
+  3) impedem que o sistema tenha uma "lista do Didi" citável.
+- O item 4 estende à triagem a regra do produto de nunca inferir em
+  silêncio: um papel sem eventos na base não tem "yield zero".
+
+### Consequências
+
+- A regra 3 estende-se à tool de triagem: a descrição diz que o resultado é
+  o conjunto que satisfaz critérios do chamador, que selecionar, pesar e
+  concluir é do assistente, e repete a moldura de não recomendação.
+- `CheckName` (F8) ganha os termos do item 5.
+- Risco assumido: uma lista ordenada por yield será lida por alguns como
+  "as melhores". A mitigação é de forma (colunas de contexto fixas, ordem
+  neutra por padrão), não de proibição.
+- Se, em uso, o assistente apresentar o resultado da triagem como seleção do
+  sistema, vale o "Quando revisitar": endurecem-se as instruções; não se
+  relaxa a emenda.
 
 ## Referências
 

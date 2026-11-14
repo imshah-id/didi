@@ -504,6 +504,24 @@ próprio antes de começar.
 > implícito, imposto fora, visibilidade ao assistente) — **aceita em
 > 08/11/2026** após quatro rodadas de revisão; F11.1 liberada.
 
+### Fase 12 — Triagem por sinais (consulta transversal)
+
+- PRD: [PRD-F12-TRIAGEM.md](PRD-F12-TRIAGEM.md) (rascunho para revisão, 14/11/2026).
+
+> **Estado (14/11/2026): proposta.** Critérios do chamador sobre os sinais
+> da F8, um sinal por comparação e por ordenação, sem score; `didi screen`,
+> `screen_signals`. F12.1 e F12.2 dependem do aceite da
+> [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026).
+>
+> **F12.0 (14/11/2026): implementada.** Emenda 1 da ADR-0001 escrita
+> (proposta, aguardando aceite). `known_gaps` de `get_coverage`, as
+> instruções do servidor MCP e as descrições de `get_corporate_events`,
+> `get_adjusted_history` e `get_signals` deixam de dizer que proventos de
+> FIIs, BDRs e ETFs estão "fora do escopo": não têm fonte automática e
+> entram por `didi events import-csv` (F6.2); ausência de evento é "não
+> importado", não "não pagou". Só texto, sem mudança de schema nem de
+> versão do binário. 97 testes.
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,
