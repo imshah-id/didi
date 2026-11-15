@@ -141,6 +141,21 @@ func TestSignalsWithSplitAndDividend(t *testing.T) {
 	if y := sig["trailing_yield_12m"]; !near(y.Value, 0.2/4.21, 1e-9) || sig["trailing_distributions_12m"].Detail["count"] != 1 {
 		t.Errorf("yield: %+v dist=%+v", y, sig["trailing_distributions_12m"])
 	}
+	// PRD-F12: the count is a signal of its own, and the median financial
+	// volume of the last 21 observations (500,000 units a day at 4.21–4.40).
+	if c := sig["distributions_count_12m"]; c.Value != 1 || c.Unit != "count" || c.Source != "events" {
+		t.Errorf("distributions count: %+v", c)
+	}
+	if v := sig["median_volume_21d"]; v.Unit != "brl" || v.Source != "raw" || v.Value < 4.21*500000 || v.Value > 4.40*500000 {
+		t.Errorf("median volume: %+v", v)
+	}
+	// Every scalar signal is declared in signals.Scalar, and only those.
+	for _, s := range res.Signals {
+		structured := s.Name == "last_distribution" || s.Name == "upcoming_payments"
+		if signals.IsScalar(s.Name) == structured {
+			t.Errorf("%s: scalar declaration does not match", s.Name)
+		}
+	}
 	if up := sig["upcoming_payments"]; up.Value != 1 {
 		t.Errorf("upcoming: %+v", up)
 	}
@@ -164,7 +179,8 @@ func TestShortSeriesReportsUnavailable(t *testing.T) {
 	if _, ok := sig["return_21d"]; ok || !missing(res, "return_21d") {
 		t.Error("return_21d should be unavailable")
 	}
-	if !missing(res, "distance_from_sma_200") || !missing(res, "realized_volatility_63d") || !missing(res, "trailing_distributions_12m") {
+	if !missing(res, "distance_from_sma_200") || !missing(res, "realized_volatility_63d") || !missing(res, "trailing_distributions_12m") ||
+		!missing(res, "trailing_yield_12m") || !missing(res, "distributions_count_12m") || !missing(res, "median_volume_21d") {
 		t.Errorf("unavailable list: %+v", res.Unavailable)
 	}
 	if _, ok := sig["last_close"]; !ok {
@@ -176,12 +192,12 @@ func TestShortSeriesReportsUnavailable(t *testing.T) {
 }
 
 func TestVocabulary(t *testing.T) {
-	for _, bad := range []string{"buy_signal", "oversold_rsi", "strong_trend", "score_total", "price_target"} {
+	for _, bad := range []string{"buy_signal", "oversold_rsi", "strong_trend", "score_total", "price_target", "top_yield", "best_return", "worst_drawdown", "yield_rank", "ranking_12m", "stock_pick", "winner_52w"} {
 		if err := signals.CheckName(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	for _, ok := range []string{"distance_from_sma_200", "drawdown_from_peak", "trailing_yield_12m", "at_52w_high"} {
+	for _, ok := range []string{"distance_from_sma_200", "drawdown_from_peak", "trailing_yield_12m", "at_52w_high", "median_volume_21d", "distributions_count_12m"} {
 		if err := signals.CheckName(ok); err != nil {
 			t.Errorf("%q rejected: %v", ok, err)
 		}

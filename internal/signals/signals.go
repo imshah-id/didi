@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/phbpx/didi/internal/analytics"
@@ -65,7 +66,27 @@ var Notes = []string{
 
 // Forbidden lists vocabulary that turns a fact into advice. CheckName and the
 // package tests enforce it on every signal name.
-var Forbidden = []string{"buy", "sell", "hold", "bullish", "bearish", "oversold", "overbought", "strong", "weak", "score", "rating", "strength", "recommend", "target"}
+var Forbidden = []string{"buy", "sell", "hold", "bullish", "bearish", "oversold", "overbought", "strong", "weak", "score", "rating", "strength", "recommend", "target",
+	// ADR-0001 Emenda 1, rule 2-A item 5: no vocabulary of ordering by merit.
+	"top", "best", "worst", "rank", "pick", "winner"}
+
+// Scalar lists the signals whose value is one number that stands on its own,
+// so it can be compared with a threshold (screen, ADR-0001 rule 2-A).
+// last_distribution and upcoming_payments are structures (their meaning is in
+// 'detail') and stay out.
+var Scalar = []string{
+	"last_close", "days_since_last_observation", "median_volume_21d",
+	"distance_from_52w_high", "distance_from_52w_low", "at_52w_high", "at_52w_low",
+	"return_21d", "return_63d", "return_126d", "return_252d", "return_ytd",
+	"distance_from_sma_21", "distance_from_sma_50", "distance_from_sma_200",
+	"realized_volatility_21d", "realized_volatility_63d", "drawdown_from_peak",
+	"trailing_distributions_12m", "distributions_count_12m", "trailing_yield_12m",
+}
+
+// IsScalar reports whether name is a signal that accepts a threshold.
+func IsScalar(name string) bool {
+	return slices.Contains(Scalar, name)
+}
 
 // CheckName rejects names that describe an action or a judgement.
 func CheckName(name string) error {
@@ -91,8 +112,9 @@ func New(qs *query.Service, ev *events.Service) *Service {
 }
 
 const (
-	lookback52w = 252
-	yieldDays   = 365
+	lookback52w  = 252
+	yieldDays    = 365
+	volumeWindow = 21
 )
 
 var returnWindows = []int{21, 63, 126, 252}
@@ -140,6 +162,20 @@ func (s *Service) Compute(ctx context.Context, p Params) (*Result, error) {
 		Detail: map[string]any{"fatcot": fatcot, "per_unit": lastUnit}})
 	add(Signal{Name: "days_since_last_observation", Value: float64(civil.WeekdaysSince(last.Date, p.Today)), Unit: "days", AsOf: p.Today, Source: "calendar",
 		Detail: map[string]any{"last_observation": last.Date.String(), "weekdays_only": true}})
+
+	// Median daily financial volume: how much money changed hands on a
+	// typical recent day. The median ignores the one-off block trade.
+	vols, err := s.qs.RecentVolumes(ctx, res.Instrument.ID, volumeWindow)
+	if err != nil {
+		return nil, err
+	}
+	if len(vols) < volumeWindow {
+		miss("median_volume_21d", fmt.Sprintf("needs %d observations, have %d", volumeWindow, len(vols)))
+	} else {
+		slices.Sort(vols)
+		add(Signal{Name: "median_volume_21d", Value: float64(vols[volumeWindow/2]) / 100, Unit: "brl", AsOf: last.Date, Window: fmt.Sprintf("%d observations", volumeWindow), Source: "raw",
+			Detail: map[string]any{"financial_volume": true}})
+	}
 
 	// 52-week extremes on raw prices.
 	if len(rrows) >= 2 {
@@ -242,10 +278,15 @@ func (s *Service) Compute(ctx context.Context, p Params) (*Result, error) {
 	return res, nil
 }
 
+// eventScalars are the scalar signals that need confirmed cash events.
+var eventScalars = []string{"trailing_distributions_12m", "distributions_count_12m", "trailing_yield_12m"}
+
 func (s *Service) eventSignals(ctx context.Context, res *Result, lastUnit float64, today civil.Date, add func(Signal), miss func(string, string)) error {
 	isin := res.Instrument.CodIsi
 	if isin == "" {
-		miss("trailing_distributions_12m", "instrument has no ISIN")
+		for _, n := range eventScalars {
+			miss(n, "instrument has no ISIN")
+		}
 		return nil
 	}
 	lr, err := s.ev.List(ctx, events.ListParams{ISIN: isin, Statuses: []string{events.StatusConfirmed}, Limit: 5000})
@@ -259,7 +300,9 @@ func (s *Service) eventSignals(ctx context.Context, res *Result, lastUnit float6
 		}
 	}
 	if len(cash) == 0 {
-		miss("trailing_distributions_12m", "no confirmed cash distributions for ISIN "+isin)
+		for _, n := range eventScalars {
+			miss(n, "no confirmed cash distributions for ISIN "+isin)
+		}
 		miss("last_distribution", "no confirmed cash distributions")
 		return nil
 	}
@@ -283,9 +326,12 @@ func (s *Service) eventSignals(ctx context.Context, res *Result, lastUnit float6
 	}
 	w := fmt.Sprintf("com dates in (%s, %s]", since, res.AsOf)
 	add(Signal{Name: "trailing_distributions_12m", Value: sum, Unit: "brl", AsOf: res.AsOf, Window: w, Source: "events", Detail: map[string]any{"count": count, "isin": isin}})
+	add(Signal{Name: "distributions_count_12m", Value: float64(count), Unit: "count", AsOf: res.AsOf, Window: w, Source: "events", Detail: map[string]any{"isin": isin}})
 	if lastUnit > 0 {
 		add(Signal{Name: "trailing_yield_12m", Value: sum / lastUnit, Unit: "ratio", AsOf: res.AsOf, Window: w, Source: "events",
 			Detail: map[string]any{"distributions": sum, "price_per_unit": lastUnit}})
+	} else {
+		miss("trailing_yield_12m", "last close is not positive")
 	}
 	add(Signal{Name: "last_distribution", Value: float64(*last.Value) / 1e11, Unit: "brl", AsOf: last.ComDate, Source: "events",
 		Detail: map[string]any{"event_id": last.ID, "type": last.Type, "com_date": last.ComDate.String(), "ex_date": last.ExDate.String(), "payment_date": last.PaymentDate.String()}})

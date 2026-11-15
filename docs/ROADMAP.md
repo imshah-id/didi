@@ -508,13 +508,33 @@ próprio antes de começar.
 
 - PRD: [PRD-F12-TRIAGEM.md](PRD-F12-TRIAGEM.md) (rascunho para revisão, 14/11/2026).
 
-> **Estado (14/11/2026): proposta.** Critérios do chamador sobre os sinais
-> da F8, um sinal por comparação e por ordenação, sem score; `didi screen`,
-> `screen_signals`. F12.1 e F12.2 dependem do aceite da
-> [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026).
+> **Estado (14/11/2026): F12.0 e F12.1 implementadas; F12.2 (portas MCP,
+> HTTP e Go) pendente.** Critérios do chamador sobre os sinais da F8, um
+> sinal por comparação e por ordenação, sem score, conforme a
+> [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026)
+> (regra 2-A, aceita em 14/11/2026).
 >
-> **F12.0 (14/11/2026): implementada.** Emenda 1 da ADR-0001 escrita
-> (proposta, aguardando aceite). `known_gaps` de `get_coverage`, as
+> **F12.1 (14/11/2026): implementada.** `internal/screen` sobre `signals`:
+> critérios `{signal, op, value}` unidos por E, ordenação por no máximo um
+> sinal com direção explícita (padrão: alfabética por ticker), universo
+> declarado (à vista, BDI 02, última observação a até 5 dias úteis do
+> último pregão da base), `not_evaluated` por motivo com exemplo, cursor
+> preso a revisão + dia + critérios, sinais em memória por revisão + dia.
+> Dois sinais novos, também em `didi signals`/`get_signals`:
+> `median_volume_21d` e `distributions_count_12m`. `CheckName` rejeita
+> `top`, `best`, `worst`, `rank`, `pick`, `winner`. Porta: `didi screen
+> --where … --order …` com `--json` e `--csv`. Sem mudança de schema.
+> 105 testes.
+>
+> Base real (revisão 3018, 06/11/2026): universo padrão de 346 instrumentos
+> (1.250 de BDI 02 sem negociação recente ficam fora, contados); consulta
+> fria em ~7 s sequencial, **~2,5 s** com 8 leituras em paralelo. Com
+> critério de yield, 70 dos 346 ficam em `not_evaluated` (sem provento
+> confirmado na base); em BDI 12 (FIIs) todos os 313, porque nenhum
+> rendimento foi importado por CSV.
+>
+> **F12.0 (14/11/2026): implementada.** Emenda 1 da ADR-0001 escrita e
+> aceita. `known_gaps` de `get_coverage`, as
 > instruções do servidor MCP e as descrições de `get_corporate_events`,
 > `get_adjusted_history` e `get_signals` deixam de dizer que proventos de
 > FIIs, BDRs e ETFs estão "fora do escopo": não têm fonte automática e

@@ -246,7 +246,7 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *por
 		Name:        "get_signals",
 		Title:       "Get dated factual signals",
 		Annotations: readOnly,
-		Description: "Factual, dated conditions of one ticker, each with value, unit, as_of date, window and source: last_close, days_since_last_observation, return_21d/63d/126d/252d/ytd, distance_from_sma_21/50/200, realized_volatility_21d/63d, drawdown_from_peak (with peak date), distance_from_52w_high/low and at_52w_high/low, trailing_distributions_12m, trailing_yield_12m, last_distribution, upcoming_payments. " +
+		Description: "Factual, dated conditions of one ticker, each with value, unit, as_of date, window and source: last_close, days_since_last_observation, return_21d/63d/126d/252d/ytd, distance_from_sma_21/50/200, realized_volatility_21d/63d, drawdown_from_peak (with peak date), distance_from_52w_high/low and at_52w_high/low, median_volume_21d (financial volume), trailing_distributions_12m, distributions_count_12m, trailing_yield_12m, last_distribution, upcoming_payments. " +
 			"Signals that cannot be computed are listed in 'unavailable' with the reason. Names describe conditions, never actions; do not combine them into a verdict, a score or a 'buy/sell signal' — report them as facts with their dates. " +
 			"Returns/averages/volatility/drawdown come from the event-adjusted series; prices, 52-week extremes and yield from raw prices. A ticker with more than one series (BDI) needs 'codbdi'. " + ManualEventsNote + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in signalsIn) (*mcp.CallToolResult, *signals.Result, error) {

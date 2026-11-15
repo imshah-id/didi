@@ -786,3 +786,31 @@ func clamp(n, def, max int) int {
 	}
 	return n
 }
+
+// Instruments lists every instrument matching the filter, in (codneg,
+// tpmerc, codbdi, prazot) order, without paging. It is meant for derivations
+// that walk a whole class of instruments (screen); assistants and clients
+// page through SearchInstruments instead.
+func (s *Service) Instruments(ctx context.Context, f InstrumentFilter) ([]Instrument, error) {
+	return s.instruments(ctx, f)
+}
+
+// RecentVolumes returns the financial volume of the last n observations of
+// one instrument, newest first. Fewer than n values means the instrument has
+// fewer observations.
+func (s *Service) RecentVolumes(ctx context.Context, instrumentID int64, n int) ([]dec.Cents, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.voltot FROM observations o WHERE o.instrument_id = ? ORDER BY o.trade_date DESC LIMIT ?`, instrumentID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []dec.Cents
+	for rows.Next() {
+		var v dec.Cents
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

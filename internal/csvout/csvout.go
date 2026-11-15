@@ -21,6 +21,7 @@ import (
 	"github.com/phbpx/didi/internal/events"
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/screen"
 	"github.com/phbpx/didi/internal/signals"
 )
 
@@ -172,4 +173,22 @@ func dateStr(d interface {
 		return ""
 	}
 	return d.String()
+}
+
+// Screen renders the rows of a screen: identity, as_of and one column per
+// signal. A signal the instrument does not have is an empty cell, not zero.
+func Screen(res *screen.Result) Table {
+	t := Table{Header: append([]string{"codneg", "codbdi", "isin", "name", "as_of"}, res.Columns...)}
+	for _, r := range res.Rows {
+		row := []string{r.CodNeg, r.CodBDI, r.ISIN, r.Name, r.AsOf.String()}
+		for _, c := range res.Columns {
+			if v, ok := r.Signals[c]; ok {
+				row = append(row, f(v.Value))
+			} else {
+				row = append(row, "")
+			}
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	return t
 }

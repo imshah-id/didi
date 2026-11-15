@@ -1,6 +1,6 @@
 # ADR-0001 — Recomendações de investimento
 
-**Status:** aceita (08/11/2026) — decorrências (a), (b) e (c) aplicadas no mesmo dia; (b) = [PRD-F8-SINAIS.md](../PRD-F8-SINAIS.md), `didi signals` / `get_signals` · [Emenda 1](#emenda-1--triagem-por-sinais-14112026) proposta em 14/11/2026, aguardando aceite  
+**Status:** aceita (08/11/2026) — decorrências (a), (b) e (c) aplicadas no mesmo dia; (b) = [PRD-F8-SINAIS.md](../PRD-F8-SINAIS.md), `didi signals` / `get_signals` · [Emenda 1](#emenda-1--triagem-por-sinais-14112026) aceita em 14/11/2026  
 **Decisores:** Paulo Bortolotti  
 **Contexto técnico:** Didi v0.4.0 — base de cotações, eventos corporativos,
 série ajustada e indicadores, acessível por CLI, MCP, HTTP e `pkg/didi`.
@@ -97,7 +97,7 @@ Regras:
 
 ## Emenda 1 — Triagem por sinais (14/11/2026)
 
-**Status:** proposta, aguardando aceite · **Motivo:**
+**Status:** aceita (14/11/2026) · **Motivo:**
 [PRD-F12-TRIAGEM.md](../PRD-F12-TRIAGEM.md).
 
 ### Contexto

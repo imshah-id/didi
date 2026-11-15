@@ -56,6 +56,7 @@ Commands:
   portfolio <subcommand>  your movements; positions, income, performance (TWR/MWR) derived (didi portfolio -h)
   indicators <ticker>     return, CAGR, volatility, drawdown, moving averages (adjusted by default)
   signals <ticker>        dated factual conditions: distance from averages/52w extremes, drawdown, yield (no advice)
+  screen                  instruments whose signals satisfy YOUR criteria (--where, --order); no built-in lists (no advice)
   compare <ticker>        asset vs benchmark (--benchmark BOVA11|CDI|ticker): returns, excess, beta, correlation
   rates update|coverage   Banco Central reference series (CDI, SELIC, IPCA) for benchmarks
   real <ticker>           nominal vs IPCA-deflated return over whole months (--from/--to)
@@ -69,7 +70,7 @@ Commands:
 Global flags:
   --data DIR   data directory (default $DIDI_HOME or ~/.didi)
   --json       machine-readable output
-  --csv        CSV output for series commands (query, adjusted, latest, events list, indicators --rolling, signals)
+  --csv        CSV output for series commands (query, adjusted, latest, events list, indicators --rolling, signals, screen)
   --locale L   CSV dialect: en (comma, dot) | br (semicolon, comma decimal — Excel/Sheets em português)
 
 Run "didi <command> -h" for command flags.
@@ -83,7 +84,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	fs.StringVar(&a.dataDir, "data", "", "data directory")
 	fs.BoolVar(&a.json, "json", false, "JSON output")
-	fs.BoolVar(&a.csv, "csv", false, "CSV output (series commands: query, adjusted, latest, events list, indicators --rolling, signals)")
+	fs.BoolVar(&a.csv, "csv", false, "CSV output (series commands: query, adjusted, latest, events list, indicators --rolling, signals, screen)")
 	fs.StringVar(&a.locale, "locale", "en", "CSV dialect: en (comma, dot decimal) | br (semicolon, comma decimal)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -148,6 +149,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return a.cmdIndicators(ctx, rest)
 	case "signals":
 		return a.cmdSignals(ctx, rest)
+	case "screen":
+		return a.cmdScreen(ctx, rest)
 	case "compare":
 		return a.cmdCompare(ctx, rest)
 	case "rates":

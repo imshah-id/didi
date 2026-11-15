@@ -37,7 +37,7 @@ didi resolve --import 7 --accept-incoming --reason "B3 republicou o anual"
 ```
 
 Todos os comandos aceitam `--json`. Os de série (`query`, `adjusted`,
-`latest`, `events list`, `indicators --rolling`, `signals`) aceitam `--csv`;
+`latest`, `events list`, `indicators --rolling`, `signals`, `screen`) aceitam `--csv`;
 `--locale br` troca para `;` e vírgula decimal (Excel/Sheets em português
 abrem direto). Na API HTTP, `format=csv[&locale=br]` nas mesmas rotas.
 
@@ -175,6 +175,9 @@ didi indicators PETR4 --rolling --windows 21,50    # linhas diárias com SMA/EMA
 didi serve                                         # API JSON somente leitura em http://127.0.0.1:8777/v1
 didi signals PETR4                                 # condições factuais datadas: distância das médias e das máx/mín de 52 s,
                                                    # drawdown do topo, yield 12 m, próximos pagamentos — sem juízo (ADR-0001)
+didi screen --where 'trailing_yield_12m>=X' --where 'median_volume_21d>=Y' --order trailing_yield_12m:desc
+                                                   # triagem: papéis que satisfazem os SEUS critérios (um sinal por comparação, unidos por E;
+                                                   # sem --order, ordem alfabética); mostra universo e não avaliados — sem listas prontas (ADR-0001 2-A)
 didi rates update                                  # CDI (e SELIC/IPCA com --series) do Banco Central, para benchmarks
 didi compare PETR4 --benchmark BOVA11|CDI          # ativo vs benchmark nas datas comuns: retornos, excesso, beta, correlação
 didi real PETR4 --from 2023-01-01                  # retorno nominal vs real (deflacionado pelo IPCA em meses inteiros)

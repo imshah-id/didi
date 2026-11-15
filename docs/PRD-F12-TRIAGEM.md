@@ -1,6 +1,6 @@
 # Didi — Fase 12: triagem por sinais (consulta transversal)
 
-**Status:** rascunho para revisão · **Data:** 14/11/2026  
+**Status:** F12.0 e F12.1 implementadas (14/11/2026); F12.2 pendente · **Data:** 14/11/2026  
 **Base:** [ADR-0001](adr/0001-recomendacoes.md) (regras 1 e 2),
 [PRD-F8](PRD-F8-SINAIS.md) (sinais), [PRD-F6](PRD-F6-EVENTOS.md) (eventos),
 [FII-RENDIMENTOS.md](FII-RENDIMENTOS.md) (F6.1/F6.2).
@@ -51,8 +51,8 @@ A ADR-0001 proíbe vocabulário de ação (regra 1) e agregação em veredito
 
 Filtrar e ordenar por um fato datado continua sendo consulta a fatos. O que
 transformaria isso em juízo — peso entre sinais, nota, "os melhores" — está
-vedado no §4. Proposta: registrar esse entendimento como emenda à regra 2 da
-ADR-0001 antes da implementação.
+vedado no §4. O entendimento está registrado na Emenda 1 da ADR-0001 (regra
+2-A), aceita em 14/11/2026.
 
 ### Defaults
 
@@ -61,13 +61,13 @@ ADR-0001 antes da implementação.
 | Critérios | Lista de `{signal, op, value}` unida por **E**. Operadores: `>=`, `<=`, `>`, `<`, `=`. Sem OU, sem expressões entre sinais | Um fato por comparação; expressão composta é o primeiro passo de um score |
 | Sinais aceitos | Só os escalares da F8 (retornos, distâncias, volatilidade, drawdown, `at_52w_*`, `trailing_distributions_12m`, `trailing_yield_12m`, `last_close`, `days_since_last_observation`) mais os dois novos abaixo. `last_distribution` e `upcoming_payments` são estruturas e não entram | Critério precisa de número |
 | Ordenação | Sem `--order`: **alfabética por ticker**. Com `--order`: um sinal, direção explícita; a resposta repete `ordered_by` | A ordem padrão não pode parecer mérito |
-| Universo | Mercado à vista, lote-padrão (`codbdi` 02), com observação nos últimos 5 pregões. Alternativas explícitas: `--bdi`, `--tickers`, `--max-stale-days` | Exclui opções, termo, fracionário, direitos e papéis mortos sem o chamador precisar saber disso |
+| Universo | Mercado à vista, lote-padrão (`codbdi` 02), com última observação a no máximo 5 dias úteis do **último pregão da base** (não de hoje: uma base desatualizada continua consultável, e `days_since_last_observation` diz o atraso). Alternativas explícitas: `--bdi`, `--tickers` (dispensa o BDI padrão), `--max-stale-days` | Exclui opções, termo, fracionário, direitos e papéis mortos sem o chamador precisar saber disso |
 | `as_of` | Por linha, a última observação do instrumento; `today` informado como na F8 | Papéis param em datas diferentes |
 | Ausência | Instrumento em que um sinal do critério está indisponível **não é avaliado**: não entra no resultado e é contado em `not_evaluated` por motivo | Ausência ≠ zero. Papel sem evento na base não tem "yield 0 %" |
 | Colunas | Sinais citados em critérios e ordenação + contexto fixo: `last_close`, `as_of`, `median_volume_21d`, `distributions_count_12m` | O contexto fixo impede ler o yield isolado (ver §3) |
 | Tamanho | `limit` padrão 25, máximo 100, cursor; `matched` traz o total | A F3 mostrou que 500 itens é demais para o modelo |
 | Classes | Sem deduplicação: PETR3 e PETR4 são duas linhas, cada uma com seu ISIN | Tickers não são identidades (PRD §6) |
-| Cálculo | Sob demanda, sem tabela nova (schema continua v5); resultado em memória por revisão da base + `today` | Sinal é derivação declarada, não fato armazenado |
+| Cálculo | Sob demanda, sem tabela nova (schema continua v5), com até 8 leituras em paralelo; os sinais calculados ficam em memória por revisão da base + `today` e servem a qualquer critério seguinte | Sinal é derivação declarada, não fato armazenado |
 
 ### Sinais novos (entram também em `get_signals`)
 
@@ -81,10 +81,14 @@ Ambos passam por `CheckName`.
 ### Forma da resposta
 
 ```
-{ as_of_today, revision, universe: {bdi, max_stale_days, size},
-  criteria: [...], ordered_by: {signal, direction} | null,
-  matched, not_evaluated: [{reason, count}],
-  rows: [{codneg, isin, name, as_of, signals: {nome: {value, unit, window}}}],
+{ revision, today,
+  universe: {tpmerc, codbdi, tickers, max_stale_days, reference_date,
+             size, excluded_stale, unknown_tickers},
+  criteria: [{signal, op, value}], ordered_by: {signal, direction} | null,
+  columns: [...], matched,
+  not_evaluated: [{reason, count, example}],
+  rows: [{codneg, codbdi, isin, name, especi, as_of,
+          signals: {nome: {value, unit, window}}}],
   next_cursor, notes: [...] }
 ```
 
@@ -127,8 +131,8 @@ fonte automática** e podem ser importados com `didi events import-csv`
 
 | Fatia | Conteúdo |
 | --- | --- |
-| F12.0 | Emenda do §5 e [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026) — **feita em 14/11/2026**; a emenda da ADR aguarda aceite e acrescenta termos proibidos a `CheckName` (`top`, `best`, `worst`, `rank`, `ranking`, `pick`, `winner`), a aplicar na F12.1 |
-| F12.1 | Sinais novos; pacote `screen` (universo, critérios, `not_evaluated`, ordenação, cursor); `didi screen` com `--csv` |
+| F12.0 | Emenda do §5 e [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026) — **feita em 14/11/2026**; a emenda foi aceita no mesmo dia |
+| F12.1 | Sinais novos; termos proibidos da regra 2-A em `CheckName` (`top`, `best`, `worst`, `rank`, `pick`, `winner`); pacote `screen` (universo, critérios, `not_evaluated`, ordenação, cursor); `didi screen` com `--csv` — **feita em 14/11/2026** |
 | F12.2 | `screen_signals`, `GET /v1/screen`, `Client.Screen`; roteiro MCP |
 
 ## 7. Aceite
@@ -148,10 +152,11 @@ fonte automática** e podem ser importados com `didi events import-csv`
 
 ## 8. Perguntas em aberto
 
-1. **Desempenho.** Não medi quanto custa calcular os sinais para todo o
-   universo padrão; `drawdown_from_peak` lê a série inteira. Se a consulta
-   fria passar de alguns segundos, as saídas são calcular só os sinais
-   pedidos ou materializar por revisão — a segunda muda o schema.
+1. **Desempenho — respondida em 14/11/2026.** Base real (revisão 3018):
+   universo padrão de 346 instrumentos, consulta fria em ~7 s sequencial e
+   ~2,5 s com 8 leituras em paralelo; não foi preciso materializar nem mudar
+   o schema. No servidor (F12.2) só a primeira consulta de cada revisão e dia
+   paga esse custo.
 2. **Nome.** `screen` descreve a ação de quem consulta, não a de comprar ou
    vender, e me parece dentro da regra 1. Alternativa neutra: `didi scan` /
    `find_by_signals`.
