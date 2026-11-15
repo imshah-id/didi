@@ -138,6 +138,14 @@ func TestCriterionSplitsMatchedFailedAndNotEvaluated(t *testing.T) {
 	if res.OrderedBy != nil {
 		t.Errorf("no order was asked for, got %+v", res.OrderedBy)
 	}
+	// One sentence says what was looked at, what passed and what could not
+	// be evaluated; it is what an assistant is told to repeat.
+	for _, want := range []string{"Universe: 5 instrument(s)", "BDI 02", "within 5 weekday(s) of " + e.last.String(), "1 other(s) had stopped trading",
+		"2 satisfy the criteria", "2 could not be evaluated", "trailing_yield_12m unavailable (2)"} {
+		if !strings.Contains(res.Summary, want) {
+			t.Errorf("summary lacks %q: %s", want, res.Summary)
+		}
+	}
 	// Absence is not zero: the two tickers without events are counted apart.
 	ne := notEvaluated(res, "trailing_yield_12m unavailable")
 	if ne == nil || ne.Count != 2 || !strings.Contains(ne.Example, "no confirmed cash distributions") {
@@ -197,6 +205,9 @@ func TestOrderIsOneSignalAndExplicit(t *testing.T) {
 	all := e.run(t, screen.Params{})
 	if got := tickers(all); got != "AAAA3,BBBB3,CCCC3,DDDD3,GGGG3" || len(all.NotEvaluated) != 0 {
 		t.Errorf("plain: %s %+v", got, all.NotEvaluated)
+	}
+	if !strings.Contains(all.Summary, "No criteria were given: 5 instrument(s) listed. None was left unevaluated.") {
+		t.Errorf("plain summary: %s", all.Summary)
 	}
 	if slicesContain(all.Notes, "import-csv") {
 		t.Error("event note without an event signal in the criteria")
@@ -262,6 +273,9 @@ func TestExplicitTickersIgnoreTheDefaultBDI(t *testing.T) {
 		t.Errorf("rows: %s", got)
 	}
 	u := res.Universe
+	if !strings.Contains(res.Summary, "any BDI, restricted to 3 ticker(s) given by the caller") || !strings.Contains(res.Summary, "Not in the base: ZZZZ9.") {
+		t.Errorf("summary with tickers: %s", res.Summary)
+	}
 	if u.CodBDI != "" || !reflect.DeepEqual(u.UnknownTickers, []string{"ZZZZ9"}) || res.Rows[1].CodBDI != "96" {
 		t.Errorf("universe: %+v rows: %+v", u, res.Rows)
 	}

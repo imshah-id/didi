@@ -148,8 +148,12 @@ type Row struct {
 
 // Result is the answer.
 type Result struct {
-	Revision     int64          `json:"revision"`
-	Today        civil.Date     `json:"today"`
+	Revision int64      `json:"revision"`
+	Today    civil.Date `json:"today"`
+	// Summary states, in one sentence meant to be repeated to the user, what
+	// was looked at, how many instruments satisfy the criteria and how many
+	// could not be evaluated and why.
+	Summary      string         `json:"summary"`
 	Universe     Universe       `json:"universe"`
 	Criteria     []Criterion    `json:"criteria"`
 	OrderedBy    *Order         `json:"ordered_by"` // null = alphabetical by ticker
@@ -163,6 +167,7 @@ type Result struct {
 
 // Notes travel with every result.
 var Notes = []string{
+	"When you present this result, repeat 'summary': how many instruments were looked at and how the universe was defined, how many satisfy the criteria, how many could not be evaluated and why. Showing tickers without it hides what was left out.",
 	"These are the instruments of the declared universe that satisfy criteria chosen by the caller. The base holds no built-in thresholds or lists; selecting, weighing and concluding is not done here (ADR-0001 rule 2-A).",
 	"Each value is a dated fact (see 'as_of' per row). The order is alphabetical by ticker unless 'ordered_by' names the one signal the caller asked for; it is an order of that fact, not of merit.",
 	"'not_evaluated' counts instruments for which a signal used in the criteria or the order does not exist. They neither satisfy nor fail the criteria: absence is not zero.",
@@ -450,6 +455,7 @@ func (s *Service) Compute(ctx context.Context, p Params) (*Result, error) {
 		return a.CodBDI < b.CodBDI
 	})
 	res.Matched = len(rows)
+	res.Summary = summarize(res)
 	if offset > len(rows) {
 		return nil, query.ErrBadCursor
 	}
@@ -463,6 +469,44 @@ func (s *Service) Compute(ctx context.Context, p Params) (*Result, error) {
 		res.Rows = rows
 	}
 	return res, nil
+}
+
+// summarize writes the sentence of Result.Summary from the counters.
+func summarize(res *Result) string {
+	u := res.Universe
+	scope := "BDI " + u.CodBDI
+	if u.CodBDI == "" {
+		scope = "any BDI"
+	}
+	if n := len(u.Tickers); n > 0 {
+		scope += fmt.Sprintf(", restricted to %d ticker(s) given by the caller", n)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Universe: %d instrument(s) (market %s, %s, last observation within %d weekday(s) of %s, the last trading day of the base)", u.Size, u.TpMerc, scope, u.MaxStaleDays, u.ReferenceDate)
+	if u.ExcludedStale > 0 {
+		fmt.Fprintf(&b, "; %d other(s) had stopped trading and were left out", u.ExcludedStale)
+	}
+	b.WriteString(". ")
+	if len(u.UnknownTickers) > 0 {
+		fmt.Fprintf(&b, "Not in the base: %s. ", strings.Join(u.UnknownTickers, ", "))
+	}
+	if len(res.Criteria) == 0 {
+		fmt.Fprintf(&b, "No criteria were given: %d instrument(s) listed.", res.Matched)
+	} else {
+		fmt.Fprintf(&b, "%d satisfy the criteria.", res.Matched)
+	}
+	if len(res.NotEvaluated) == 0 {
+		b.WriteString(" None was left unevaluated.")
+		return b.String()
+	}
+	total := 0
+	parts := make([]string, len(res.NotEvaluated))
+	for i, ne := range res.NotEvaluated {
+		total += ne.Count
+		parts[i] = fmt.Sprintf("%s (%d)", ne.Reason, ne.Count)
+	}
+	fmt.Fprintf(&b, " %d could not be evaluated, which is neither a pass nor a fail: %s.", total, strings.Join(parts, "; "))
+	return b.String()
 }
 
 // universe resolves the instruments to evaluate and fills the counters.

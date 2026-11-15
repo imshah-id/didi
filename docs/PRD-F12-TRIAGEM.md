@@ -81,7 +81,7 @@ Ambos passam por `CheckName`.
 ### Forma da resposta
 
 ```
-{ revision, today,
+{ revision, today, summary,
   universe: {tpmerc, codbdi, tickers, max_stale_days, reference_date,
              size, excluded_stale, unknown_tickers},
   criteria: [{signal, op, value}], ordered_by: {signal, direction} | null,
@@ -91,6 +91,11 @@ Ambos passam por `CheckName`.
           signals: {nome: {value, unit, window}}}],
   next_cursor, notes: [...] }
 ```
+
+`summary` é uma frase pronta com universo, aprovados e não avaliados (com
+os motivos), feita para o assistente repetir ao usuário; entrou em
+15/11/2026, depois que um roteiro mostrou o assistente omitindo esses
+números.
 
 `notes` repete as lacunas que afetam os critérios usados — por exemplo, com
 critério de yield: "proventos de FIIs, BDRs e ETFs só existem se importados

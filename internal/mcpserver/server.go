@@ -50,6 +50,17 @@ var EventCaveats = "EVENT SEMANTICS: " + strings.Join([]string{
 const ManualEventsNote = "Distributions of FIIs, BDRs and ETFs have NO automatic source: they exist in the base only if the user imported them (CLI: `didi events import-csv FILE --reason R`). " +
 	"For those instruments, no events means 'not imported', not 'paid nothing'; say so instead of calling them unsupported."
 
+// ScreenReporting is the duty that goes with screen_signals (ADR-0001 rule
+// 2-A, items 1 and 4). It is a block of its own, at the end of the
+// description, because a sentence in the middle was skipped in practice: an
+// assistant built a portfolio from the rows without saying what had been
+// looked at or left out (PRD-F12, second MCP script, 15/11/2026).
+const ScreenReporting = "REPORTING IS MANDATORY, every time you use a result of this tool, including when you go on to build a shortlist, an allocation or a portfolio from it. Your answer to the user MUST contain: " +
+	"(1) the 'summary' of the result, restated in the user's language: how many instruments were looked at and how that universe was defined, how many satisfy the criteria, and how many could NOT be evaluated and why (they neither pass nor fail: absence is not zero); " +
+	"(2) the criteria used, saying whether each number came from the user or is your own assumption; " +
+	"(3) that the result is the set that satisfies those criteria, in the order asked, NOT a selection, a ranking of quality or a portfolio: choosing among the rows, weighing them and concluding is yours, not the system's (ADR-0001 rule 2-A). " +
+	"An answer that shows tickers obtained here without (1) hides what was left out and is incomplete. If you call the tool more than once, report (1) for the call that defined the candidates."
+
 // Caveats is the semantic preamble shared by the price-returning tools.
 var Caveats = "IMPORTANT SEMANTICS: " + strings.Join(query.Notes, " ")
 
@@ -270,9 +281,10 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *por
 			"Signals accepted: " + strings.Join(signals.Scalar, ", ") + ". Ratios are fractions (a 5% yield or return is 0.05); median_volume_21d and prices are in BRL; at_52w_high/low are 0 or 1. " +
 			"The base holds NO built-in thresholds, criteria or lists: the numbers must come from the user, or you must state them as your own assumption before using them. " +
 			"Default universe: cash market, round lot (codbdi 02), last observation within 5 weekdays of the last trading day of the base; change it with 'codbdi', 'tickers' or 'max_stale_days'. " +
-			"ALWAYS report 'universe', 'matched' and 'not_evaluated': an instrument without a signal used in the criteria or the order is not evaluated, which is neither a pass nor a fail (absence is not zero). Rows carry last_close, median_volume_21d and distributions_count_12m as context: read a yield together with them. " +
+			"Rows carry last_close, median_volume_21d and distributions_count_12m as context: read a yield together with them. Paginated: follow 'next_cursor' with the same arguments. " +
 			"The base has no sector classification and no fundamentals, so sector diversification and the sustainability of a distribution cannot be checked here; say so if the user's goal depends on them. " +
-			"The result is the set that satisfies the criteria, in the order asked: it is NOT a selection, a ranking of quality or a portfolio. Choosing among the rows, weighing them and concluding is yours, and you must say so (ADR-0001 rule 2-A). Paginated: follow 'next_cursor' with the same arguments. " +
+			"Before relying on trailing_yield_12m, call get_coverage: when its events block reports 'acts_with_several_form_versions' above zero, the same distribution may be counted twice, so check the events of the instruments you keep with get_corporate_events. " +
+			ScreenReporting + " " +
 			ManualEventsNote + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in screenIn) (*mcp.CallToolResult, *screen.Result, error) {
 		p := screen.Params{TpMerc: in.TpMerc, CodBDI: in.CodBDI, Tickers: in.Tickers, MaxStaleDays: in.MaxStaleDays, Limit: in.Limit, Cursor: in.Cursor}

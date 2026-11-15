@@ -556,7 +556,22 @@ próprio antes de começar.
 > desvios: **não conferiu os eventos** e usou os yields dobrados (TIMS3
 > 12,1 %, VBBR3 9,6 %), e **não relatou universo nem não avaliados**, apesar
 > de a descrição da tool mandar. O primeiro deixa de depender do assistente
-> com a base deduplicada; o segundo pede endurecer a descrição (pendente).
+> com a base deduplicada; o segundo pede endurecer a descrição.
+>
+> **Descrição endurecida (15/11/2026), binário 0.15.2.** O dever de relatar
+> saiu do meio da descrição de `screen_signals` e virou um bloco próprio no
+> fim ("REPORTING IS MANDATORY"): repetir o resumo (universo, aprovados,
+> não avaliados e por quê), dizer de quem são os critérios, dizer que o
+> resultado não é seleção. O resultado ganhou `summary`, a frase pronta com
+> esses números, e a primeira nota manda repeti-la. A descrição também
+> passou a mandar olhar `acts_with_several_form_versions` em `get_coverage`
+> antes de confiar em yield. Terceiro roteiro, mesmo pedido dos R$ 40 mil,
+> base já deduplicada: o assistente escreveu "346 ações […]; 47 passaram no
+> filtro e 70 não puderam ser avaliadas por não terem proventos confirmados
+> na base, o que não significa que não pagam", declarou os três limiares
+> como premissas dele, disse que o filtro "não [é] um ranking de qualidade"
+> e conferiu os eventos dos 9 papéis sem achar contagem em dobro. É uma
+> execução só: indica que o bloco funciona, não que funciona sempre.
 >
 > **F12.1 (14/11/2026): implementada.** `internal/screen` sobre `signals`:
 > critérios `{signal, op, value}` unidos por E, ordenação por no máximo um

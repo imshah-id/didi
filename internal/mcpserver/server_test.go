@@ -129,7 +129,8 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		// ADR-0001 rule 2-A: the screen says whose criteria these are, that the
 		// result is not a selection, and offers no threshold of its own.
 		if tl.Name == "screen_signals" {
-			for _, must := range []string{"NO RECOMMENDATIONS", "GIVEN BY THE CALLER", "NOT a selection", "not_evaluated", "import-csv", "rule 2-A"} {
+			for _, must := range []string{"NO RECOMMENDATIONS", "GIVEN BY THE CALLER", "NOT a selection", "import-csv", "rule 2-A",
+				"REPORTING IS MANDATORY", "'summary'", "could NOT be evaluated", "your own assumption", "acts_with_several_form_versions"} {
 				if !strings.Contains(tl.Description, must) {
 					t.Errorf("screen_signals description lacks %q", must)
 				}
@@ -250,6 +251,10 @@ func TestScreenThroughMCP(t *testing.T) {
 	rows := out["rows"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["codneg"] != "VALE3" || out["matched"].(float64) != 1 || out["ordered_by"] != nil {
 		t.Errorf("screen: %v", out)
+	}
+	// The sentence the assistant is told to repeat comes with the result.
+	if s, _ := out["summary"].(string); !strings.Contains(s, "Universe: 2 instrument(s)") || !strings.Contains(s, "1 satisfy the criteria") || !strings.Contains(s, "None was left unevaluated") {
+		t.Errorf("summary: %q", out["summary"])
 	}
 	if u := out["universe"].(map[string]any); u["size"].(float64) != 2 || u["codbdi"] != "02" || u["reference_date"] != "2024-01-03" {
 		t.Errorf("universe: %v", u)
