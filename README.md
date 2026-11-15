@@ -1,4 +1,4 @@
-# Didi
+# <img src="docs/assets/didi-logo.png" alt="Didi" width="240">
 
 Base local de séries históricas da B3 (arquivos COTAHIST) com CLI de
 administração e servidor MCP somente-leitura para assistentes.
