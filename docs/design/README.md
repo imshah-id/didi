@@ -31,6 +31,7 @@ quando um guia e um documento daqui divergirem, vale o guia (e o código).
 | [PRD-F9 — Benchmark](PRD-F9-BENCHMARK.md) | CDI, SELIC, IPCA e índices por ETF |
 | [PRD-F11 — Carteira](PRD-F11-CARTEIRA.md) | Livro de movimentações, posição, rentabilidade, extratos da B3 |
 | [PRD-F12 — Triagem](PRD-F12-TRIAGEM.md) | Consulta transversal por sinais |
+| [PRD-F13 — Saltos e revisão](PRD-F13-SALTOS-E-REVISAO.md) | Aviso de salto de preço sem evento confirmado e revisão em lote das propostas do detector |
 
 ## Estudos e planejamento
 

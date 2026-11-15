@@ -637,6 +637,19 @@ próprio antes de começar.
 > importado", não "não pagou". Só texto, sem mudança de schema nem de
 > versão do binário. 97 testes.
 
+### Fase 13 — Saltos sem evento e revisão em lote
+
+- PRD: [PRD-F13-SALTOS-E-REVISAO.md](PRD-F13-SALTOS-E-REVISAO.md) (aceito em 15/11/2026, depois de três rodadas de revisão).
+- Issues: [#2](https://github.com/phbpx/didi/issues/2) e [#1](https://github.com/phbpx/didi/issues/1).
+
+> **Estado (15/11/2026): PRD aceito; implementação em andamento.** A base tinha 4 eventos sobre ações
+> confirmados e o detector, rodado inteiro, propôs 1.791 (182 em 103 dos
+> 343 tickers líquidos); sem eles a série ajustada sai errada sem aviso
+> (B3SA3 desde 2021: −72 % em vez de −16 %). A fase faz o detector rodar a
+> cada carga, declara os saltos em aberto onde a série ajustada é usada e
+> cria a revisão em lote por classe de evidência. Nada é confirmado nem
+> ajustado automaticamente.
+
 ### Não planejado
 
 Intradiário, tempo real, execução de ordens, serviço hospedado, multiusuário,
