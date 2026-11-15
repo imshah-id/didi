@@ -442,6 +442,17 @@ próprio antes de começar.
 > `known_gaps` quando maior que zero (PRD-F6 §14). 106 testes. Binário
 > 0.15.1.
 >
+> **15/11/2026, revisão dos pares:** a leitura dos formulários achou um
+> defeito oposto — uma execução antiga de `dedup` tinha cancelado 10 linhas
+> legítimas do mesmo documento (parcelas iguais de PETR3/PETR4, WEGE3,
+> GRND3, SHUL3/4; duas linhas de FIQE3), subestimando o yield (PETR4 6,5 %
+> → 8,0 %). A duplicata exata passou a exigir outro documento e `dedup`
+> ganhou a restauração (`restored`); aplicado à base (revisão 3020).
+> Veredito pare a par no PRD-F6 §14: 11 cancelamentos aceitos e aplicados
+> (revisão 3031), 4 pares em que ambos valem, 1 indeciso (EUFA3). Fica a
+> limitação de não haver marca de "par revisado": seis pares seguem
+> listados e a cobertura segue avisando. 107 testes. Binário 0.15.3.
+>
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio
 > import --format b3` passa a aceitar também o extrato de **Movimentação**
 > da Área do Investidor (detectado pelo cabeçalho; `kind=portfolio_b3mov`),

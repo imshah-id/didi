@@ -118,8 +118,8 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		if res.DryRun {
 			fmt.Fprintln(a.stdout, "dry run: nothing was changed; the counts say what `didi events dedup` would do")
 		}
-		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, base revision %d\n",
-			res.Groups, res.Cancelled, res.Refiled, res.Revision)
+		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, %d line(s) of one document restored, base revision %d\n",
+			res.Groups, res.Cancelled, res.Refiled, res.Restored, res.Revision)
 		for _, p := range res.Suspects {
 			fmt.Fprintf(a.stdout, "review %s com %s pay %s: #%d %s vs #%d %s — %s (didi events cancel ID --reason ...)\n",
 				p.ISIN, p.ComDate, p.PaymentDate, p.EventA, p.ValueA, p.EventB, p.ValueB, p.Note)

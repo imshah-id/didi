@@ -12,6 +12,7 @@ import (
 type DedupResult struct {
 	Groups    int           `json:"duplicate_groups"`
 	Cancelled int           `json:"cancelled"`           // exact duplicates
+	Restored  int           `json:"restored"`            // lines of one document wrongly cancelled as duplicates of each other by an earlier run (PRD-F6 §14)
 	Refiled   int           `json:"refilings_cancelled"` // lines replaced by a refiling of the same act (PRD-F6 §6)
 	Revision  int64         `json:"revision"`
 	DryRun    bool          `json:"dry_run"`         // nothing was written: the counts say what a real run would do
@@ -56,10 +57,20 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 	defer tx.Rollback()
 	res := &DedupResult{Suspects: []NearDupPair{}, DryRun: dryRun}
 
+	// Lines of ONE document are never duplicates of each other: equal
+	// installments (same value, different payment dates) and equal lines of
+	// different base periods are distinct distributions. An earlier version
+	// of this pass cancelled them; put them back.
+	restored, err := restoreSameDocument(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	res.Restored = len(restored)
+
 	rows, err := tx.QueryContext(ctx, `
 		SELECT isin, COALESCE(com_date,''), value, MIN(id), COUNT(*)
 		FROM events WHERE status = 'confirmado' AND document_id IS NOT NULL AND value IS NOT NULL
-		GROUP BY isin, com_date, value HAVING COUNT(*) > 1`)
+		GROUP BY isin, com_date, value HAVING COUNT(DISTINCT document_id) > 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +93,8 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 	res.Groups = len(groups)
 
 	for _, g := range groups {
-		ids, err := tx.QueryContext(ctx, `SELECT id FROM events WHERE isin = ? AND COALESCE(com_date,'') = ? AND value = ? AND status = 'confirmado' AND document_id IS NOT NULL AND id <> ?`,
+		ids, err := tx.QueryContext(ctx, `SELECT id FROM events WHERE isin = ? AND COALESCE(com_date,'') = ? AND value = ? AND status = 'confirmado' AND document_id IS NOT NULL
+			AND document_id <> (SELECT document_id FROM events WHERE id = ?)`,
 			g.isin, g.com, g.value, g.keep)
 		if err != nil {
 			return nil, err
@@ -164,7 +176,7 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 	if dryRun {
 		return res, nil // the deferred rollback discards the cancellations
 	}
-	if res.Cancelled > 0 || res.Refiled > 0 {
+	if res.Cancelled > 0 || res.Refiled > 0 || res.Restored > 0 {
 		if res.Revision, err = store.BumpRevision(ctx, tx); err != nil {
 			return nil, err
 		}
@@ -174,6 +186,50 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 				return nil, err
 			}
 		}
+		if len(restored) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE events SET revision = ? WHERE id IN (`+placeholders(len(restored))+`)`,
+				append([]any{res.Revision}, idsToAny(restored)...)...); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return res, tx.Commit()
+}
+
+// restoreSameDocument reconfirms events that were cancelled as "duplicate of"
+// another line of their own document which is still confirmed. It returns
+// the ids it restored.
+func restoreSameDocument(ctx context.Context, q store.Querier) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, `SELECT a.id, b.id FROM events a JOIN events b ON b.id = a.superseded_by
+		WHERE a.status = 'cancelado' AND b.status = 'confirmado' AND a.document_id IS NOT NULL AND a.document_id = b.document_id
+		  AND a.reason LIKE 'duplicate of event #%' ORDER BY a.id`)
+	if err != nil {
+		return nil, err
+	}
+	type pair struct{ id, of int64 }
+	var pairs []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.id, &p.of); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		pairs = append(pairs, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []int64
+	for _, p := range pairs {
+		if _, err := q.ExecContext(ctx, `UPDATE events SET status = 'confirmado', superseded_by = NULL, reason = NULL WHERE id = ?`, p.id); err != nil {
+			return nil, err
+		}
+		if err := logChange(ctx, q, p.id, "restored", map[string]any{"status": "cancelado", "superseded_by": p.of}, map[string]any{"status": "confirmado"},
+			"line of the same document as the event it was cancelled for: distinct distribution (installment or other base period), not a duplicate", nil); err != nil {
+			return nil, err
+		}
+		out = append(out, p.id)
+	}
+	return out, nil
 }

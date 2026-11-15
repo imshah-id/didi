@@ -440,6 +440,63 @@ com valor muito diferente (CSUD3 1,209 e 0,629 no mesmo dia; ALLD3 0,481 e
 mesmo ato (dividendo num formulário, JCP noutro). Decidir exige ler o
 documento; seguem para `didi events cancel`.
 
+**15/11/2026 — linhas do mesmo documento não são duplicatas.** A revisão
+dos pares acima achou um defeito no sentido contrário. A passada de
+duplicata exata de `didi events dedup` agrupava por (ISIN, data-com, valor)
+sem exigir documentos diferentes, e numa execução de 08/11 cancelou **10
+linhas legítimas**: parcelas de mesmo valor com datas de pagamento
+diferentes (PETR3/PETR4, duas parcelas em cada um de dois atos; WEGE3, três
+parcelas; GRND3; SHUL3/SHUL4) e duas linhas de períodos-base diferentes com
+o mesmo valor (FIQE3). O yield desses papéis ficava **subestimado** (PETR4
+6,5 % em vez de 8,0 %). A importação nunca teve o defeito: ela só compara
+com outro documento. Correção:
+
+- a duplicata exata passa a exigir **outro documento**: ficam todas as
+  linhas do documento do evento mais antigo do grupo; saem as dos demais;
+- `dedup` ganha um passo de **restauração** (`restored`): evento cancelado
+  como "duplicate of" outra linha, ainda confirmada, do seu próprio
+  documento volta a `confirmado`, com registro `restored` na trilha.
+  Cancelamento manual não é desfeito.
+
+Aplicado à base principal em 15/11/2026 (revisão 3019 → 3020): 10
+restaurados, segunda execução sem efeito.
+
+**15/11/2026 — revisão dos pares que a regra não decide.** Lidos os
+formulários (PDF em `originals/cvm/`) e os campos extraídos. O campo que
+decide a maioria é o **"Protocolo Provento"** do formulário (`form_protocol`
+no detalhe), que não é o protocolo de entrega do IPE: quando duas linhas têm
+o **mesmo** protocolo de provento e versões diferentes, é o mesmo formulário
+editado; quando têm protocolos de provento **diferentes** e período-base
+diferente, são proventos distintos do mesmo ato.
+
+| Papel (data-com) | Eventos | Evidência | Veredito |
+| --- | --- | --- | --- |
+| AURA33 (06/03/2025) | #127 0,0833 × #213 0,4718 | #127 e #152 (já substituído por #213) têm o mesmo protocolo de provento 1340295, v1 → v3; o valor passou de US$ para R$ | cancelar #127 |
+| B3SA3 (23/09/2025) | #878 0,0665 × #910 0,0783 | #878 (v2) e #879 (v3, idêntico ao #910) têm o mesmo protocolo de provento 1425992, enviados no mesmo dia; 0,0665 é 0,0783 líquido de 15 % | cancelar #878 |
+| CAML3 (27 e 28/05/2024) | #3890 e #3891 (com 28/05) × #3937 e #3936 (com 27/05) | os dois proventos (0,0557 e 0,0176) existem; o que se repetiu foi a **data-com**, corrigida de 28 para 27: #3891 e #3936 têm o mesmo protocolo de provento 1235916 (v2 → v3); #3890 e #3937 têm valor, período e pagamento idênticos | cancelar #3890 e #3891; os pares de mesma data-com valem |
+| COCE5 (30/04/2024) | #3830 0,9646 × #4388 1,6471 | mesmos dois documentos em que as linhas de COCE3 e COCE6 já foram pareadas pela regra (v1 → v2, AGO/E → AGE); só a PNB passou de 10 % | cancelar #3830 |
+| EXCO (BDR, 03/12/2024) | #3644 0,0252 × #4405 0,1043 | mesmo protocolo de provento 1216767, v1 → v3 | cancelar #3644 |
+| MULT3 (20/12/2024) | #4211 0,1990 × #864 0,2353 | mesmo ato e período (3º tri/2024); declarado em 09/2024 para pagar em até um ano, reapresentado em 09/2025 com data e valor por ação finais | cancelar #4211 |
+| PINE3, PINE4 (08/01/2024) | #3430, #3431 0,2333 × #3464, #3465 0,2081 | mesmo período e pagamento; v1 (RCA) → v3 → v4 (avisos); a v3 já foi substituída pela v4; diferença de 10,8 %, logo acima do limite | cancelar #3430 e #3431 |
+| SHUL3, SHUL4 (26/12/2025) | três parcelas v1 × total "Parcelado" v2 | mesmo protocolo de provento 1461581; a v2 traz o total e, no quadro de parcelamento, as mesmas três parcelas da v1 (soma exata) | manter **as parcelas** (têm data de pagamento) e cancelar os totais #1430 e #1429 |
+| ALLD3 (05/10/2026) | #2302 0,4812 × #2304 0,1440 | protocolos de provento diferentes; "Complementar/2025" e "Anual/2026" | ambos valem |
+| CSUD3 (19/12/2025) | #1312 1,2092 × #1313 0,6288 | protocolos de provento diferentes; "Anual/2025" e "4º tri/2025" | ambos valem |
+| MILS3 (19/08/2024) | #4129 0,0755 × #4128 0,1379 | protocolos de provento diferentes; "3º tri/2024" e "Anual/2024" | ambos valem |
+| LIPR3 (28/04/2023) | #2682 1,8204 × #2685 0,5481 | protocolos de provento diferentes, mesmo período e datas; nada indica correção | ambos valem (confiança média) |
+| EUFA3 (07/05/2026) | #1873 0,0352 × #1872 0,0865 | mesmo protocolo de provento 1513491 (v1 e v2), mas "Anual/2024" e "Anual/2025", entregues juntos; pode ser edição ou dois proventos da mesma AGO | **indeciso**; ambos seguem confirmados |
+
+Os cancelamentos da coluna "Veredito" são juízo sobre os documentos, não
+regra. **Aceitos e aplicados em 15/11/2026** com `didi events cancel`, cada
+um com o motivo na trilha (revisão 3020 → 3031): 11 eventos cancelados.
+`dedup --dry-run` passou a listar só os seis pares em que ambos valem ou
+que estão indecisos (ALLD3, CAML3 de 27/05, CSUD3, EUFA3, LIPR3, MILS3).
+Limitação que fica: não há como marcar um par como "revisado, ambos
+valem", então esses seis continuam na lista do `dedup` e em
+`acts_with_several_form_versions` (11 atos), e a lacuna da cobertura
+continua avisando de possível contagem em dobro. Não proponho
+transformar "mesmo protocolo de provento, versão maior vence" em regra
+automática: EUFA3 mostra que o campo sozinho não basta.
+
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
 na Fase 6 do roadmap, fica como PRD próprio: usa o mesmo mecanismo de

@@ -130,3 +130,79 @@ func TestDedupExistingBase(t *testing.T) {
 		t.Errorf("second dedup: %+v", *again)
 	}
 }
+
+// Lines of one document are never duplicates of each other: equal
+// installments (same value, different payment dates) are distinct
+// distributions. An earlier Dedup cancelled them; the pass puts them back
+// and no longer does it (PRD-F6 §14, 15/11/2026).
+func TestDedupKeepsEqualInstallmentsOfOneDocument(t *testing.T) {
+	e := newEnv(t)
+	e.seedQuotes("q.txt", civil.Of(2024, 1, 2), []dec.Cents{4000, 4010, 4020, 4030})
+	for _, doc := range []int64{1, 2} {
+		e.db.Exec(`INSERT INTO event_documents(id, source, protocol, version, cnpj, company, category, link, status) VALUES (?, 'cvm_ipe', ?, 1, '33', 'X', 'Relatório Proventos', 'l', 'imported')`, doc, doc*100)
+	}
+	ins := func(doc, line int64, pay string) {
+		e.db.Exec(`INSERT INTO events(isin, type, com_date, ex_date, payment_date, value, currency, status, source, document_id, line_no, created_at)
+			VALUES ('BRPETRACNOR1', 'provento_dinheiro', '2024-01-03', '2024-01-04', ?, 31311000000, 'R$', 'confirmado', 'cvm_ipe', ?, ?, 'now')`, pay, doc, line)
+	}
+	// Document 1: two installments of the same value.
+	ins(1, 1, "2024-02-20")
+	ins(1, 2, "2024-03-20")
+	live := func() int {
+		lr, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
+		return len(lr.Events)
+	}
+	res, err := e.ev.Dedup(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Groups != 0 || res.Cancelled != 0 || res.Restored != 0 || live() != 2 {
+		t.Fatalf("equal installments of one document were touched: %+v live=%d", *res, live())
+	}
+	// Document 2 repeats both installments (a schedule refiling loaded before
+	// the import learned to skip it): its lines go, document 1 keeps both.
+	ins(2, 1, "2024-02-21")
+	ins(2, 2, "2024-03-21")
+	res, err = e.ev.Dedup(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Groups != 1 || res.Cancelled != 2 || live() != 2 {
+		t.Fatalf("repeat in another document: %+v live=%d", *res, live())
+	}
+	lr, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
+	for _, ev := range lr.Events {
+		if ev.DocumentID == nil || *ev.DocumentID != 1 {
+			t.Errorf("survivor from the wrong document: %+v", ev)
+		}
+	}
+	// The state the old pass left behind: the second installment cancelled as
+	// a duplicate of the first. Dedup restores it, once.
+	var first, second int64
+	e.db.QueryRow(`SELECT MIN(id), MAX(id) FROM events WHERE document_id = 1`).Scan(&first, &second)
+	e.db.Exec(`UPDATE events SET status = 'cancelado', superseded_by = ?, reason = ? WHERE id = ?`, first, "duplicate of event #1 (same ISIN, com date and value in another filing)", second)
+	if live() != 1 {
+		t.Fatalf("setup: live=%d", live())
+	}
+	pre, _ := e.ev.PreviewDedup(e.ctx)
+	if pre.Restored != 1 || live() != 1 {
+		t.Errorf("dry run: %+v live=%d", *pre, live())
+	}
+	res, err = e.ev.Dedup(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Restored != 1 || res.Cancelled != 0 || live() != 2 {
+		t.Fatalf("restore: %+v live=%d", *res, live())
+	}
+	if again, _ := e.ev.Dedup(e.ctx); again.Restored != 0 || again.Cancelled != 0 || again.Revision != res.Revision {
+		t.Errorf("not idempotent: %+v", *again)
+	}
+	// A line cancelled by a person stays cancelled, same document or not.
+	if err := e.ev.Cancel(e.ctx, second, "wrong line"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := e.ev.Dedup(e.ctx); again.Restored != 0 || live() != 1 {
+		t.Errorf("manual cancellation undone: %+v live=%d", *again, live())
+	}
+}
