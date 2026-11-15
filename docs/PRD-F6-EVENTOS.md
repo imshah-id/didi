@@ -410,6 +410,36 @@ duas vezes. `ImportDocumentFile` aplica a regra a cada documento e
 `events_refiled`, e o de `dedup` ganhou `refilings_cancelled` e passou a
 listar em `near_duplicates` só o que a regra não decide.
 
+**15/11/2026 — a regra não tinha sido aplicada à base principal.** A
+pendência registrada no roadmap em 09/11 ("a base principal ainda precisa de
+`didi events dedup` uma vez") ficou aberta, e a triagem por sinais
+(PRD-F12) a expôs: `trailing_yield_12m` somava as duas versões do mesmo
+provento (B3SA3 12,0 % em vez de 6,3 %; TIMS3 12,1 % em vez de 7,4 %; CPLE3
+12,7 % em vez de 7,2 %). Um assistente percebeu numa execução e não
+percebeu na seguinte. A regra em si estava certa; o defeito era a base
+poder ficar nesse estado sem que nada o dissesse. Duas mudanças:
+
+- **RF-17, cobertura.** `get_coverage` e `didi events coverage` ganham
+  `acts_with_several_form_versions`: atos (ISIN, aprovação, data-com) com
+  linhas confirmadas da CVM vindas de mais de uma versão do formulário.
+  Quando é maior que zero, entra uma lacuna em `known_gaps` dizendo que o
+  mesmo provento pode estar contado duas vezes e que yields podem estar
+  superestimados. É leitura pura. O número não zera depois do `dedup`: o
+  que sobra são os atos que a regra não decide.
+- **`didi events dedup --dry-run`.** Mesmas regras, mesma saída, dentro de
+  uma transação descartada: mostra o que seria cancelado e o que ficaria
+  para revisão sem mudar a base nem a revisão.
+
+Aplicado à base principal em 15/11/2026 (revisão 3018 → 3019): 279 eventos
+cancelados, segunda execução sem efeito, atos com mais de uma versão de 252
+para 21. Os 18 pares que a regra não decide (diferenças de 10,8 % a 82 %)
+continuam `confirmado`. Olhados um a um, não dão base para uma regra nova:
+em vários a "versão maior" foi entregue minutos depois sob outro protocolo
+com valor muito diferente (CSUD3 1,209 e 0,629 no mesmo dia; ALLD3 0,481 e
+0,144), o que é compatível tanto com correção quanto com dois proventos do
+mesmo ato (dividendo num formulário, JCP noutro). Decidir exige ler o
+documento; seguem para `didi events cancel`.
+
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
 na Fase 6 do roadmap, fica como PRD próprio: usa o mesmo mecanismo de

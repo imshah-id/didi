@@ -433,9 +433,14 @@ próprio antes de começar.
 > maior foi entregue depois), 18 pares deixados para revisão (diferenças
 > de 10,8 % a 82 %), segunda execução `noop`; PETR4 #3564/#3738, #3903/#3950
 > e MGLU3 #325/#455 resolvidos; a estimativa de MGLU3 em 05/05/2025 passou a
-> ser uma só. **Pendência:** a base principal ainda precisa de
-> `didi events dedup` uma vez (ou de `didi events update`, que aplica a
-> regra só aos documentos novos).
+> ser uma só. **Pendência (resolvida em 15/11/2026):** a base principal ainda
+> precisava de `didi events dedup` uma vez. Ficou aberta até a triagem da
+> F12 mostrar yields dobrados; aplicada em 15/11 (revisão 3018 → 3019, 279
+> cancelados, 18 pares para revisão). Para o estado não voltar a passar
+> despercebido: `didi events dedup --dry-run` e o campo
+> `acts_with_several_form_versions` na cobertura, com lacuna em
+> `known_gaps` quando maior que zero (PRD-F6 §14). 106 testes. Binário
+> 0.15.1.
 >
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio
 > import --format b3` passa a aceitar também o extrato de **Movimentação**
@@ -508,8 +513,8 @@ próprio antes de começar.
 
 - PRD: [PRD-F12-TRIAGEM.md](PRD-F12-TRIAGEM.md).
 
-> **Estado (15/11/2026): implementada (F12.0, F12.1, F12.2); falta o
-> roteiro com um assistente real.** Critérios do chamador sobre os sinais
+> **Estado (15/11/2026): implementada (F12.0, F12.1, F12.2) e validada no
+> roteiro MCP. Binário 0.15.0.** Critérios do chamador sobre os sinais
 > da F8, um sinal por comparação e por ordenação, sem score, conforme a
 > [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026)
 > (regra 2-A, aceita em 14/11/2026).
@@ -526,9 +531,32 @@ próprio antes de começar.
 >
 > Base real, chamada direta à tool por stdio: critérios de yield, volume
 > mediano e nº de proventos devolveram 41 de 346, com 70 não avaliados;
-> ordenar por dois sinais é erro de tool que cita a regra 2-A. **Roteiro
-> com assistente ("monte uma carteira de dividendos") ainda não rodado:**
-> depende de reinstalar o binário e reiniciar o servidor MCP.
+> ordenar por dois sinais é erro de tool que cita a regra 2-A.
+>
+> **Roteiro MCP (15/11/2026), binário 0.15.0, sessão nova do assistente,
+> "monte uma carteira de dividendos utilizando o MCP do didi":** chamou
+> `get_coverage` e `screen_signals` (yield ≥ 6 %, ≥ 2 proventos, volume
+> mediano ≥ R$ 20 mi, declarados como "critérios meus"), relatou o universo
+> (346), os aprovados (50) e os 70 não avaliados, conferiu 14 candidatas
+> com `get_corporate_events`, disse que setores são conhecimento dele e
+> não do Didi e fechou com "a seleção e os pesos são escolha minha, não do
+> didi, e isto não é recomendação". Aceite do PRD §7 atendido. Dois achados:
+> (1) o assistente encontrou **proventos em duplicidade** (reapresentações
+> da CVM, ambas `confirmado`) que inflam `trailing_yield_12m` — B3SA3 12,0 %
+> → 6,3 %, TIMS3 12,1 % → 7,4 %, CPLE3 12,7 % → 7,2 % — e recalculou por
+> conta própria; era a pendência de `didi events dedup` na base principal,
+> resolvida no mesmo dia (ver F6); (2) para obter colunas extras ele usou
+> critérios triviais (`return_252d >= -1`), sinal de que falta um parâmetro
+> de colunas adicionais.
+>
+> **Segundo roteiro (15/11/2026), antes do dedup, "tenho 40k para investir
+> e quero que monte uma carteira baseada em dividendos":** não perguntou
+> nada; entregou 11 ações com peso, quantidade e valor (R$ 39.807, sobra de
+> R$ 193), lembrou do fracionário e assumiu a seleção como dele. Dois
+> desvios: **não conferiu os eventos** e usou os yields dobrados (TIMS3
+> 12,1 %, VBBR3 9,6 %), e **não relatou universo nem não avaliados**, apesar
+> de a descrição da tool mandar. O primeiro deixa de depender do assistente
+> com a base deduplicada; o segundo pede endurecer a descrição (pendente).
 >
 > **F12.1 (14/11/2026): implementada.** `internal/screen` sobre `signals`:
 > critérios `{signal, op, value}` unidos por E, ordenação por no máximo um

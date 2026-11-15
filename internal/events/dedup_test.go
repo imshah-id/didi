@@ -1,6 +1,7 @@
 package events_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/phbpx/didi/internal/events"
@@ -79,11 +80,31 @@ func TestDedupExistingBase(t *testing.T) {
 			VALUES ('BRPETRACNOR1', 'provento_dinheiro', '2024-02-01', '2024-02-05', '2024-02-06', ?, 'R$', 'confirmado', 'cvm_ipe', ?, (SELECT COUNT(*) + 1 FROM events WHERE document_id = ?), 'now')`, r.value, r.doc, r.doc)
 	}
 
+	// Before anything is settled, the coverage says that refilings are
+	// pending and that yields may be overstated.
+	cov, err := e.ev.EventsCoverage(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cov.RefiledActs != 1 || !strings.Contains(strings.Join(cov.KnownGaps, " "), "counted twice") {
+		t.Errorf("coverage before dedup: acts=%d gaps=%q", cov.RefiledActs, cov.KnownGaps)
+	}
+	// The dry run reports the same counts and changes nothing.
+	before, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
+	pre, err := e.ev.PreviewDedup(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
+	if !pre.DryRun || pre.Groups != 1 || pre.Cancelled != 2 || pre.Refiled != 1 || pre.Revision != 1 || len(pre.Suspects) != 2 || len(before.Events) != len(after.Events) {
+		t.Fatalf("dry run: %+v (live %d → %d)", *pre, len(before.Events), len(after.Events))
+	}
+
 	res, err := e.ev.Dedup(e.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Groups != 1 || res.Cancelled != 2 || res.Refiled != 1 || res.Revision != 2 {
+	if res.DryRun || res.Groups != 1 || res.Cancelled != 2 || res.Refiled != 1 || res.Revision != 2 {
 		t.Fatalf("dedup: %+v", *res)
 	}
 	if len(res.Suspects) != 2 || res.Suspects[0].ValueA != "1.12000000000" || res.Suspects[0].ValueB != "1.00500000000" ||

@@ -34,7 +34,7 @@ Usage: didi events <subcommand> [flags]
   replace ID <same flags as add>                         cancel ID and record a corrected event in its place
   cancel ID --reason R
   coverage                                               what the events base holds
-  dedup                                                  cancel exact duplicates across filings and lines replaced by a refiling of the same act; list what is left for review
+  dedup [--dry-run]                                      cancel exact duplicates across filings and lines replaced by a refiling of the same act; list what is left for review
   import-csv FILE --reason R                             confirmed manual events from a CSV (FII rendimentos, gaps the sources lack)
 
 Adjusted series: didi adjusted TICKER [--from D] [--to D] [--mode all|stock] [--strict] [--all]
@@ -97,13 +97,26 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.stdout, "%s %s: %d line(s) · %d event(s) created · %d duplicate(s) · base revision %d\n", res.Status, res.FileName, res.Lines, res.Created, res.Duplicates, res.Revision)
 		return 0
 	case "dedup":
-		res, err := ev.Dedup(ctx)
+		fs := a.flags("events dedup")
+		dry := fs.Bool("dry-run", false, "report what would be cancelled and what is left for review, without changing the base")
+		if pos, ok := a.parse(fs, rest); !ok || len(pos) != 0 {
+			fmt.Fprintln(a.stderr, "usage: didi events dedup [--dry-run]")
+			return 2
+		}
+		run := ev.Dedup
+		if *dry {
+			run = ev.PreviewDedup
+		}
+		res, err := run(ctx)
 		if err != nil {
 			return a.fail(err)
 		}
 		if a.json {
 			a.emit(res)
 			return 0
+		}
+		if res.DryRun {
+			fmt.Fprintln(a.stdout, "dry run: nothing was changed; the counts say what `didi events dedup` would do")
 		}
 		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, base revision %d\n",
 			res.Groups, res.Cancelled, res.Refiled, res.Revision)

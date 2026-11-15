@@ -1,6 +1,6 @@
 # Didi — Fase 12: triagem por sinais (consulta transversal)
 
-**Status:** implementada (F12.0 e F12.1 em 14/11/2026, F12.2 em 15/11/2026); falta o roteiro com um assistente real · **Data:** 14/11/2026  
+**Status:** implementada (F12.0 e F12.1 em 14/11/2026, F12.2 em 15/11/2026); roteiro MCP rodado em 15/11/2026 (ver roadmap) · **Data:** 14/11/2026  
 **Base:** [ADR-0001](adr/0001-recomendacoes.md) (regras 1 e 2),
 [PRD-F8](PRD-F8-SINAIS.md) (sinais), [PRD-F6](PRD-F6-EVENTOS.md) (eventos),
 [FII-RENDIMENTOS.md](FII-RENDIMENTOS.md) (F6.1/F6.2).
@@ -133,7 +133,7 @@ fonte automática** e podem ser importados com `didi events import-csv`
 | --- | --- |
 | F12.0 | Emenda do §5 e [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026) — **feita em 14/11/2026**; a emenda foi aceita no mesmo dia |
 | F12.1 | Sinais novos; termos proibidos da regra 2-A em `CheckName` (`top`, `best`, `worst`, `rank`, `pick`, `winner`); pacote `screen` (universo, critérios, `not_evaluated`, ordenação, cursor); `didi screen` com `--csv` — **feita em 14/11/2026** |
-| F12.2 | `screen_signals`, `GET /v1/screen` (com `format=csv`), `Client.Screen` — **feita em 15/11/2026**; roteiro MCP com assistente real pendente (exige reinstalar o binário e reiniciar o servidor) |
+| F12.2 | `screen_signals`, `GET /v1/screen` (com `format=csv`), `Client.Screen` — **feita em 15/11/2026**; roteiro MCP rodado em 15/11/2026 |
 
 ## 7. Aceite
 

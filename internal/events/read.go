@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"github.com/phbpx/didi/internal/store"
@@ -143,7 +144,12 @@ type Coverage struct {
 	IndexImports  []IndexImportRow `json:"index_imports"`
 	OpenProposals int64            `json:"open_proposals"`
 	Orphans       int64            `json:"orphan_events"` // confirmed events whose ISIN is not in the quote base
-	KnownGaps     []string         `json:"known_gaps"`
+	// RefiledActs counts corporate acts whose confirmed CVM lines come from
+	// more than one form version: either refilings `didi events dedup` has
+	// not been applied to, or pairs it leaves for a person. Until settled
+	// they may count the same distribution twice.
+	RefiledActs int64    `json:"acts_with_several_form_versions"`
+	KnownGaps   []string `json:"known_gaps"`
 }
 
 // CountRow is one aggregate of events.
@@ -235,6 +241,15 @@ func (s *Service) EventsCoverage(ctx context.Context) (*Coverage, error) {
 		c.IndexImports = append(c.IndexImports, r)
 	}
 	rows.Close()
+	keys, err := refileKeysWithVersions(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if c.RefiledActs = int64(len(keys)); c.RefiledActs > 0 {
+		c.KnownGaps = append(c.KnownGaps, fmt.Sprintf(
+			"%d corporate act(s) have confirmed distributions from more than one version of the CVM form: refilings not yet settled, so the same distribution may be counted twice and trailing distributions and yields may be overstated. "+
+				"`didi events dedup --dry-run` shows which ones the refiling rule would settle and which need a person; say this when reporting yields.", c.RefiledActs))
+	}
 	return c, nil
 }
 

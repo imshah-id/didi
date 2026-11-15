@@ -14,6 +14,7 @@ type DedupResult struct {
 	Cancelled int           `json:"cancelled"`           // exact duplicates
 	Refiled   int           `json:"refilings_cancelled"` // lines replaced by a refiling of the same act (PRD-F6 §6)
 	Revision  int64         `json:"revision"`
+	DryRun    bool          `json:"dry_run"`         // nothing was written: the counts say what a real run would do
 	Suspects  []NearDupPair `json:"near_duplicates"` // what the rules do not decide: left for a person
 }
 
@@ -37,12 +38,23 @@ type NearDupPair struct {
 // It exists to clean bases loaded before the import learned both rules, and
 // is idempotent.
 func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
+	return s.dedup(ctx, false)
+}
+
+// PreviewDedup runs the same rules and reports what Dedup would cancel and
+// what it would leave for review, then rolls everything back: the base and
+// its revision do not change.
+func (s *Service) PreviewDedup(ctx context.Context) (*DedupResult, error) {
+	return s.dedup(ctx, true)
+}
+
+func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	res := &DedupResult{Suspects: []NearDupPair{}}
+	res := &DedupResult{Suspects: []NearDupPair{}, DryRun: dryRun}
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT isin, COALESCE(com_date,''), value, MIN(id), COUNT(*)
@@ -148,6 +160,9 @@ func (s *Service) Dedup(ctx context.Context) (*DedupResult, error) {
 	res.Revision, err = store.Revision(ctx, tx)
 	if err != nil {
 		return nil, err
+	}
+	if dryRun {
+		return res, nil // the deferred rollback discards the cancellations
 	}
 	if res.Cancelled > 0 || res.Refiled > 0 {
 		if res.Revision, err = store.BumpRevision(ctx, tx); err != nil {
