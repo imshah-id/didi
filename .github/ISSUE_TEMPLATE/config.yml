@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Dúvida de uso / Usage question
+    url: https://github.com/phbpx/didi/discussions
+    about: Perguntas sobre como usar o Didi vão melhor nas Discussions. / Questions about using Didi fit better in Discussions.

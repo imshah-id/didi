@@ -24,9 +24,6 @@ import (
 	"github.com/phbpx/didi/internal/store"
 )
 
-// Version is set by the build.
-var Version = "dev"
-
 // app carries the parsed global flags and opened store.
 type app struct {
 	dataDir string
@@ -70,7 +67,7 @@ Commands:
 Global flags:
   --data DIR   data directory (default $DIDI_HOME or ~/.didi)
   --json       machine-readable output
-  --csv        CSV output for series commands (query, adjusted, latest, events list, indicators --rolling, signals, screen)
+  --csv        CSV output for series commands (query, adjusted, latest, events list, indicators --rolling, signals, screen, and the portfolio reports)
   --locale L   CSV dialect: en (comma, dot) | br (semicolon, comma decimal — Excel/Sheets em português)
 
 Run "didi <command> -h" for command flags.
@@ -84,7 +81,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	fs.StringVar(&a.dataDir, "data", "", "data directory")
 	fs.BoolVar(&a.json, "json", false, "JSON output")
-	fs.BoolVar(&a.csv, "csv", false, "CSV output (series commands: query, adjusted, latest, events list, indicators --rolling, signals, screen)")
+	fs.BoolVar(&a.csv, "csv", false, "CSV output (series commands: query, adjusted, latest, events list, indicators --rolling, signals, screen, and the portfolio reports)")
 	fs.StringVar(&a.locale, "locale", "en", "CSV dialect: en (comma, dot decimal) | br (semicolon, comma decimal)")
 	if err := fs.Parse(args); err != nil {
 		return 2

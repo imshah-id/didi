@@ -15,7 +15,7 @@ import (
 
 const portfolioUsage = `didi portfolio — movements recorded by you; positions, cost and cash derived (PRD-F11, ADR-0002)
 
-Usage: didi portfolio <subcommand> [flags]   (every subcommand takes --portfolio NAME; default "principal")
+Usage: didi portfolio <subcommand> [flags]   (subcommands that read or write one portfolio take --portfolio NAME; default "principal")
 
   create NAME [--desc D]                                   new named portfolio
   list                                                      portfolios and their movement counts

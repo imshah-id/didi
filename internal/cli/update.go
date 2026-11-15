@@ -20,8 +20,8 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	download := fs.Bool("download", false, "fetch missing daily files from B3 for the weekdays since the last observation")
 	from := fs.String("from", "", "start of the download window (exclusive, YYYY-MM-DD); default: last observation")
 	maxDays := fs.Int("max-days", 30, "refuse to download more weekdays than this in one run")
-	withEvents := fs.Bool("events", false, "also update corporate events from the CVM (indexes of the current and previous year, new PDFs)")
-	withRates := fs.Bool("rates", false, "also update the CDI series from the Banco Central (for benchmarks)")
+	withEvents := fs.Bool("events", false, "also update corporate events from the CVM (indexes of the current and previous year, new PDFs); fetches from the CVM only together with --download, otherwise processes what is already in <data>/incoming/cvm")
+	withRates := fs.Bool("rates", false, "also update the CDI and IPCA series from the Banco Central (for benchmarks and real returns)")
 	pos, ok := a.parse(fs, args)
 	if !ok {
 		return 2

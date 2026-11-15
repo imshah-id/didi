@@ -55,7 +55,7 @@ type Result struct {
 		From civil.Date `json:"from"`
 		To   civil.Date `json:"to"`
 	} `json:"covered"`
-	Clipped      bool               `json:"clipped"` // Covered differs from the available data in the window
+	Clipped      bool               `json:"clipped"` // an earlier stretch of the window could not be adjusted and was left out (see ClipReason); a window that merely starts before the base is not clipped: compare Requested with Covered
 	ClipReason   string             `json:"clip_reason,omitempty"`
 	EventsUsed   int                `json:"events_used"`
 	Unadjustable []events.Gap       `json:"unadjustable,omitempty"`

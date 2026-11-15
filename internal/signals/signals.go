@@ -33,7 +33,7 @@ type Params struct {
 type Signal struct {
 	Name   string         `json:"name"`
 	Value  float64        `json:"value"`
-	Unit   string         `json:"unit"` // ratio | ratio_annualized | brl | days | observations | count
+	Unit   string         `json:"unit"` // ratio | ratio_annualized | brl | days | count | boolean
 	AsOf   civil.Date     `json:"as_of"`
 	Window string         `json:"window,omitempty"`
 	Source string         `json:"source"` // adjusted | raw | events | calendar

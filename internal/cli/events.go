@@ -66,7 +66,7 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 	case "add":
 		return a.eventsAdd(ctx, ev, rest, 0)
 	case "replace":
-		if len(rest) == 0 {
+		if len(rest) == 0 || rest[0] == "-h" || rest[0] == "--help" {
 			fmt.Fprintln(a.stderr, "usage: didi events replace ID <flags>")
 			return 2
 		}

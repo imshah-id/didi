@@ -158,7 +158,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest, signals, screen, portfolio/positions, portfolio/statement, portfolio/income and portfolio/performance?rolling=true", Code: "bad_request"})
+			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest, signals, screen, portfolio/positions, portfolio/statement, portfolio/income, portfolio/sales, portfolio/classes and portfolio/performance?rolling=true", Code: "bad_request"})
 			return
 		}
 		json.NewEncoder(w).Encode(out)
@@ -224,6 +224,8 @@ func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 		routes["GET /v1/portfolio/income"] = "portfolio, from, to, by=month|type|isin — estimated and recorded distributions"
 		routes["GET /v1/portfolio/statement"] = "portfolio, from, to — chronological book with running cash"
 		routes["GET /v1/portfolio/movements"] = "portfolio, from, to, all — recorded movements (raw)"
+		routes["GET /v1/portfolio/sales"] = "portfolio, year, from, to — sales by month and asset class, cost written off and result (an input, not a tax computation)"
+		routes["GET /v1/portfolio/classes"] = "portfolio — asset class of each ISIN in the book, with the rule or override behind it"
 		notes = append(notes, portfolio.Notes...)
 	}
 	json.NewEncoder(w).Encode(map[string]any{

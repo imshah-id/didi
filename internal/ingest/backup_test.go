@@ -18,13 +18,23 @@ func TestBackupAndRestore(t *testing.T) {
 	e := newEnv(t)
 	e.importOK(e.file("a.txt", cotahisttest.Cash("PETR4", d1, 4000), cotahisttest.Cash("PETR4", d2, 4100)))
 	ctx := context.Background()
+	// Originals of the other sources live in subdirectories (CVM documents,
+	// Banco Central payloads, manual CSVs, portfolio statements): they travel
+	// with the backup too.
+	sub := filepath.Join(e.db.Dir, store.OriginalsDir, "cvm")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "1000-v1.pdf"), []byte("%PDF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	bdir := filepath.Join(t.TempDir(), "bkp")
 	res, err := e.db.Backup(ctx, bdir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Originals != 1 || res.Revision != 1 || res.DBBytes == 0 {
+	if res.Originals != 2 || res.Revision != 1 || res.DBBytes == 0 {
 		t.Fatalf("backup %+v", *res)
 	}
 	// A second backup into the same dir is refused.
@@ -46,8 +56,11 @@ func TestBackupAndRestore(t *testing.T) {
 	if len(rest.Items) != len(orig.Items) || rest.Revision != orig.Revision || rest.Items[1].Close != 4100 {
 		t.Errorf("restored differs: %d vs %d items, rev %d vs %d", len(rest.Items), len(orig.Items), rest.Revision, orig.Revision)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(bdir, store.OriginalsDir)); len(entries) != 1 {
+	if entries, _ := os.ReadDir(filepath.Join(bdir, store.OriginalsDir)); len(entries) != 2 { // the COTAHIST file and cvm/
 		t.Errorf("originals restored = %d", len(entries))
+	}
+	if b, err := os.ReadFile(filepath.Join(bdir, store.OriginalsDir, "cvm", "1000-v1.pdf")); err != nil || string(b) != "%PDF" {
+		t.Errorf("original in a subdirectory not copied: %q %v", b, err)
 	}
 
 	// New imports work on the restored base and preserve originals there.
@@ -55,7 +68,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err != nil || r.Accepted != 1 || r.Revision != 2 {
 		t.Fatalf("import on restored base: %+v %v", r, err)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(bdir, store.OriginalsDir)); len(entries) != 2 {
+	if entries, _ := os.ReadDir(filepath.Join(bdir, store.OriginalsDir)); len(entries) != 3 {
 		t.Errorf("originals after import = %d", len(entries))
 	}
 }

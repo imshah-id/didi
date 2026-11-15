@@ -1,5 +1,6 @@
 // Package b3source downloads COTAHIST files from B3's public historical
-// series endpoint. It is the only package in Didi that talks to the network,
+// series endpoint. It is one of the three packages in Didi that talk to the
+// network (with cvmsource and bcbsource), each for one public source;
 // it is opt-in (didi update --download), and it is meant for a single user
 // keeping a personal base current: requests are sequential, identified by
 // User-Agent, and paced.

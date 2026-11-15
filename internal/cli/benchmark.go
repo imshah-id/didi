@@ -62,6 +62,10 @@ func (a *app) cmdRates(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.stderr, "usage: didi rates update [--series CDI,SELIC,IPCA] | didi rates coverage")
 		return 2
 	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprintln(a.stdout, "usage: didi rates update [--series CDI,SELIC,IPCA] | didi rates coverage\n\n  update     fetch reference series from the Banco Central (default: CDI,IPCA; SELIC on request)\n  coverage   what the reference series hold")
+		return 0
+	}
 	switch args[0] {
 	case "update":
 		fs := a.flags("rates update")

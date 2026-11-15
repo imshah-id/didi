@@ -164,7 +164,7 @@ assistente responde ao roteiro sem alucinar valores nem tratar preço como retor
 > **Backup/restore executado** (08/11/2026): `didi backup` (VACUUM INTO) em
 > 2,3 s → 208 MB + 20 originais; na cópia, a série de PETR4 tem o mesmo hash
 > e a mesma revisão, e uma nova carga funciona. Procedimento em
-> [BACKUP.md](BACKUP.md).
+> [backup.md](../pt/backup.md).
 >
 > **MCP registrado no Claude Code** (`claude mcp add --scope user didi --
 > ~/.local/bin/didi mcp`, binário 0.1.0); health check "Connected".
@@ -584,10 +584,10 @@ próprio antes de começar.
 > critérios triviais (`return_252d >= -1`), sinal de que falta um parâmetro
 > de colunas adicionais.
 >
-> **Segundo roteiro (15/11/2026), antes do dedup, "tenho 40k para investir
-> e quero que monte uma carteira baseada em dividendos":** não perguntou
-> nada; entregou 11 ações com peso, quantidade e valor (R$ 39.807, sobra de
-> R$ 193), lembrou do fracionário e assumiu a seleção como dele. Dois
+> **Segundo roteiro (15/11/2026), antes do dedup, pedido de uma
+> carteira de dividendos para um valor fixo a investir:** não perguntou
+> nada; entregou 11 ações com peso, quantidade e valor, com sobra de caixa
+> pequena, lembrou do fracionário e assumiu a seleção como dele. Dois
 > desvios: **não conferiu os eventos** e usou os yields dobrados (TIMS3
 > 12,1 %, VBBR3 9,6 %), e **não relatou universo nem não avaliados**, apesar
 > de a descrição da tool mandar. O primeiro deixa de depender do assistente
@@ -601,7 +601,7 @@ próprio antes de começar.
 > esses números, e a primeira nota manda repeti-la. A descrição também
 > passou a mandar olhar `acts_with_several_form_versions` (desde a marca de
 > par revisado, `unsettled_refiled_acts`) em `get_coverage`
-> antes de confiar em yield. Terceiro roteiro, mesmo pedido dos R$ 40 mil,
+> antes de confiar em yield. Terceiro roteiro, mesmo pedido,
 > base já deduplicada: o assistente escreveu "346 ações […]; 47 passaram no
 > filtro e 70 não puderam ser avaliadas por não terem proventos confirmados
 > na base, o que não significa que não pagam", declarou os três limiares

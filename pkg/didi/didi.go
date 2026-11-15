@@ -158,7 +158,9 @@ var (
 // ParseDate accepts YYYY-MM-DD or AAAAMMDD.
 func ParseDate(s string) (Date, error) { return civil.Parse(s) }
 
-// Client is a read-only handle on a Didi data directory.
+// Client is a handle on a Didi data directory. The market base is read-only
+// through it; the portfolio can also be written (AddMovement and friends).
+// Opening it migrates the schema when the base is from an older version.
 type Client struct {
 	db *store.DB
 	qs *query.Service

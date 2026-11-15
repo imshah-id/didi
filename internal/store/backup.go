@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // BackupResult describes what a backup produced.
@@ -22,7 +24,7 @@ type BackupResult struct {
 // The database is copied with VACUUM INTO, which produces a single, compact,
 // transactionally consistent file even while the WAL is in use; so a backup
 // never requires stopping readers. Restoring is copying the directory back
-// (see docs/BACKUP.md).
+// (see docs/pt/backup.md).
 func (d *DB) Backup(ctx context.Context, dir string) (*BackupResult, error) {
 	if d.Dir == ":memory:" {
 		return nil, fmt.Errorf("store: cannot back up an in-memory database")
@@ -46,18 +48,36 @@ func (d *DB) Backup(ctx context.Context, dir string) (*BackupResult, error) {
 		return nil, err
 	}
 
-	entries, err := os.ReadDir(filepath.Join(d.Dir, OriginalsDir))
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	// Every original, at any depth: the COTAHIST files sit at the top, and
+	// the CVM documents, Banco Central payloads, manual CSVs and portfolio
+	// statements each have a subdirectory.
+	root := filepath.Join(d.Dir, OriginalsDir)
+	err = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		if err := copyFile(filepath.Join(d.Dir, OriginalsDir, e.Name()), filepath.Join(dir, OriginalsDir, e.Name())); err != nil {
-			return nil, err
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dir, OriginalsDir, rel)
+		if e.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !e.Type().IsRegular() || strings.HasSuffix(e.Name(), ".tmp") {
+			return nil // links, and files another process is still writing
+		}
+		if err := copyFile(path, target); err != nil {
+			return err
 		}
 		res.Originals++
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return res, nil
 }
