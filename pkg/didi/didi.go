@@ -24,6 +24,7 @@ import (
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/screen"
 	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/store"
 	"github.com/phbpx/didi/internal/types/civil"
@@ -65,6 +66,14 @@ type (
 	SignalsParams = signals.Params
 	SignalsResult = signals.Result
 	Signal        = signals.Signal
+
+	ScreenParams       = screen.Params
+	ScreenResult       = screen.Result
+	ScreenCriterion    = screen.Criterion
+	ScreenOrder        = screen.Order
+	ScreenRow          = screen.Row
+	ScreenUniverse     = screen.Universe
+	ScreenNotEvaluated = screen.NotEvaluated
 
 	CompareParams  = benchmarks.CompareParams
 	Comparison     = benchmarks.Comparison
@@ -156,6 +165,7 @@ type Client struct {
 	ev *events.Service
 	an *analytics.Service
 	sg *signals.Service
+	sc *screen.Service
 	bm *benchmarks.Service
 	pf *portfolio.Service
 }
@@ -178,7 +188,8 @@ func Open(dir string) (*Client, error) {
 		return nil, err
 	}
 	qs, ev := query.New(db), events.New(db)
-	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: benchmarks.New(db, qs, ev), pf: portfolio.New(db)}, nil
+	sg := signals.New(qs, ev)
+	return &Client{db: db, qs: qs, ev: ev, an: analytics.New(qs, ev), sg: sg, sc: screen.New(qs, sg), bm: benchmarks.New(db, qs, ev), pf: portfolio.New(db)}, nil
 }
 
 // Close releases the database.
@@ -243,6 +254,22 @@ func (c *Client) Indicators(ctx context.Context, p IndicatorParams) (*Indicators
 func (c *Client) Signals(ctx context.Context, p SignalsParams) (*SignalsResult, error) {
 	return c.sg.Compute(ctx, p)
 }
+
+// Screen lists the instruments whose signals satisfy the caller's criteria:
+// one signal against one threshold per criterion, joined by AND, ordered by
+// at most one signal (ADR-0001 rule 2-A). It declares the universe and counts
+// the instruments it could not evaluate; it selects and recommends nothing.
+// The signals of a (revision, day) stay in memory for the next screens.
+func (c *Client) Screen(ctx context.Context, p ScreenParams) (*ScreenResult, error) {
+	return c.sc.Compute(ctx, p)
+}
+
+// ParseScreenCriterion reads "signal>=0.05" into a criterion.
+func ParseScreenCriterion(text string) (ScreenCriterion, error) { return screen.ParseCriterion(text) }
+
+// ParseScreenOrder reads "signal:asc" or "signal:desc"; empty means the
+// default alphabetical order (nil).
+func ParseScreenOrder(text string) (*ScreenOrder, error) { return screen.ParseOrder(text) }
 
 // Compare measures an instrument against a benchmark (CDI, SELIC or an ETF
 // proxy such as BOVA11) on their common dates.

@@ -506,13 +506,29 @@ próprio antes de começar.
 
 ### Fase 12 — Triagem por sinais (consulta transversal)
 
-- PRD: [PRD-F12-TRIAGEM.md](PRD-F12-TRIAGEM.md) (rascunho para revisão, 14/11/2026).
+- PRD: [PRD-F12-TRIAGEM.md](PRD-F12-TRIAGEM.md).
 
-> **Estado (14/11/2026): F12.0 e F12.1 implementadas; F12.2 (portas MCP,
-> HTTP e Go) pendente.** Critérios do chamador sobre os sinais da F8, um
-> sinal por comparação e por ordenação, sem score, conforme a
+> **Estado (15/11/2026): implementada (F12.0, F12.1, F12.2); falta o
+> roteiro com um assistente real.** Critérios do chamador sobre os sinais
+> da F8, um sinal por comparação e por ordenação, sem score, conforme a
 > [Emenda 1 da ADR-0001](adr/0001-recomendacoes.md#emenda-1--triagem-por-sinais-14112026)
 > (regra 2-A, aceita em 14/11/2026).
+>
+> **F12.2 (15/11/2026): implementada.** Portas: tool MCP `screen_signals`
+> (critérios estruturados `{signal, op, value}`, `order_by` + `direction`),
+> `GET /v1/screen` (`where` repetível, `order=SINAL:asc|desc`,
+> `format=csv`) e `Client.Screen` em `pkg/didi` (com
+> `ParseScreenCriterion`/`ParseScreenOrder`). MCP e HTTP mantêm um serviço
+> de triagem por processo, então só a primeira consulta de cada revisão e
+> dia paga o cálculo. A descrição da tool diz que os critérios vêm de quem
+> chama, manda relatar universo e não avaliados, declara a falta de setor e
+> de fundamentos e não traz nenhum limiar pronto (testado). 106 testes.
+>
+> Base real, chamada direta à tool por stdio: critérios de yield, volume
+> mediano e nº de proventos devolveram 41 de 346, com 70 não avaliados;
+> ordenar por dois sinais é erro de tool que cita a regra 2-A. **Roteiro
+> com assistente ("monte uma carteira de dividendos") ainda não rodado:**
+> depende de reinstalar o binário e reiniciar o servidor MCP.
 >
 > **F12.1 (14/11/2026): implementada.** `internal/screen` sobre `signals`:
 > critérios `{signal, op, value}` unidos por E, ordenação por no máximo um

@@ -22,6 +22,7 @@ import (
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/screen"
 	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
 )
@@ -35,6 +36,7 @@ type Server struct {
 	ev      *events.Service
 	an      *analytics.Service
 	sg      *signals.Service
+	sc      *screen.Service
 	bm      *benchmarks.Service
 	pf      *portfolio.Service // nil hides the portfolio routes
 	version string
@@ -43,7 +45,8 @@ type Server struct {
 // New builds the handler set. pf may be nil to leave the portfolio out
 // (ADR-0002 D4: the API is loopback-only by default and carries personal data).
 func New(qs *query.Service, ev *events.Service, bm *benchmarks.Service, pf *portfolio.Service, version string) *Server {
-	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: signals.New(qs, ev), bm: bm, pf: pf, version: version}
+	sg := signals.New(qs, ev)
+	return &Server{qs: qs, ev: ev, an: analytics.New(qs, ev), sg: sg, sc: screen.New(qs, sg), bm: bm, pf: pf, version: version}
 }
 
 // ErrNotLoopback is returned by Listen for non-local addresses without allowRemote.
@@ -63,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/imports", s.wrap(s.imports))
 	mux.HandleFunc("GET /v1/indicators", s.wrap(s.indicators))
 	mux.HandleFunc("GET /v1/signals", s.wrap(s.signals))
+	mux.HandleFunc("GET /v1/screen", s.wrap(s.screen))
 	mux.HandleFunc("GET /v1/compare", s.wrap(s.compare))
 	mux.HandleFunc("GET /v1/rates", s.wrap(s.rates))
 	mux.HandleFunc("GET /v1/real", s.wrap(s.real))
@@ -154,7 +158,7 @@ func (s *Server) wrap(h handler) http.HandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest, signals, portfolio/positions, portfolio/statement, portfolio/income and portfolio/performance?rolling=true", Code: "bad_request"})
+			json.NewEncoder(w).Encode(apiError{Error: "format=csv is available for history, adjusted, events, latest, signals, screen, portfolio/positions, portfolio/statement, portfolio/income and portfolio/performance?rolling=true", Code: "bad_request"})
 			return
 		}
 		json.NewEncoder(w).Encode(out)
@@ -174,6 +178,8 @@ func csvTable(out any) (csvout.Table, bool) {
 		return csvout.Latest(v.Quotes), true
 	case *signals.Result:
 		return csvout.Signals(v.Signals), true
+	case *screen.Result:
+		return csvout.Screen(v), true
 	case *portfolio.PositionsResult:
 		return csvout.Positions(v.Positions), true
 	case *portfolio.StatementResult:
@@ -205,6 +211,7 @@ func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
 		"GET /v1/imports":     "status, limit, before_id",
 		"GET /v1/indicators":  "codneg*, tpmerc, codbdi, from, to, source=adjusted|raw, mode, rolling, windows, vol_window",
 		"GET /v1/signals":     "codneg*, tpmerc, codbdi, today — dated factual conditions (no advice, ADR-0001)",
+		"GET /v1/screen":      "where (repeatable: SIGNAL OP NUMBER, joined by AND), order=SIGNAL:asc|desc, codbdi, tpmerc, tickers, max_stale_days, limit, cursor, today — instruments satisfying the caller's criteria; no built-in lists (ADR-0001 rule 2-A)",
 		"GET /v1/compare":     "codneg*, tpmerc, codbdi, benchmark=BOVA11|CDI|SELIC|ticker, from, to, source — asset vs benchmark on common dates",
 		"GET /v1/rates":       "coverage of the Banco Central reference series (CDI, SELIC, IPCA)",
 		"GET /v1/real":        "codneg*, tpmerc, codbdi, from, to, source — nominal vs IPCA-deflated return over whole months",
@@ -466,6 +473,40 @@ func (s *Server) signals(ctx context.Context, q queryParams) (any, int64, error)
 		p.Today = d
 	}
 	out, err := s.sg.Compute(ctx, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, out.Revision, nil
+}
+
+// screen lists the instruments whose signals satisfy the caller's criteria
+// (PRD-F12). "where" repeats; a comma inside it also separates criteria.
+func (s *Server) screen(ctx context.Context, q queryParams) (any, int64, error) {
+	p := screen.Params{TpMerc: q.str("tpmerc"), CodBDI: q.str("codbdi"), Tickers: q.list("tickers"), Limit: q.int("limit"), Cursor: q.str("cursor")}
+	for _, w := range q.list("where") {
+		c, err := screen.ParseCriterion(w)
+		if err != nil {
+			return nil, 0, err
+		}
+		p.Criteria = append(p.Criteria, c)
+	}
+	var err error
+	if p.Order, err = screen.ParseOrder(q.str("order")); err != nil {
+		return nil, 0, err
+	}
+	if t := q.str("max_stale_days"); t != "" {
+		n, err := strconv.Atoi(t)
+		if err != nil {
+			return nil, 0, fmt.Errorf("max_stale_days: %w", err)
+		}
+		p.MaxStaleDays = &n
+	}
+	if t := q.str("today"); t != "" {
+		if p.Today, err = civil.Parse(t); err != nil {
+			return nil, 0, fmt.Errorf("today: %w", err)
+		}
+	}
+	out, err := s.sc.Compute(ctx, p)
 	if err != nil {
 		return nil, 0, err
 	}

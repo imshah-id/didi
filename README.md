@@ -193,8 +193,8 @@ Três portas sobre o mesmo núcleo, com os mesmos contratos:
 | Porta | Para quem | Como |
 | --- | --- | --- |
 | MCP (`didi mcp`) | assistentes | 16 tools, inclusive `get_indicators` e `get_portfolio_*` (`--no-portfolio` esconde a carteira) |
-| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,compare,rates,real}` e `GET /v1/portfolio/{positions,performance,income,statement,sales,classes,movements}` (`--no-portfolio` esconde); `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação — avisa que a carteira vai junto) |
-| Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})`; carteira com leitura **e escrita** (`AddMovement`, `ImportPortfolio`, `PortfolioSales`, `SetAssetClass`...) |
+| HTTP (`didi serve`) | outro processo/linguagem | `GET /v1/{status,instruments,history,adjusted,latest,coverage,events,imports,indicators,signals,screen,compare,rates,real}` e `GET /v1/portfolio/{positions,performance,income,statement,sales,classes,movements}` (`--no-portfolio` esconde); `GET /v1` lista parâmetros; cabeçalho `X-Didi-Revision`; só loopback (`--allow-remote` para expor, sem autenticação — avisa que a carteira vai junto) |
+| Go (`pkg/didi`) | a plataforma no mesmo processo | `c, _ := didi.Open(""); c.Indicators(ctx, didi.IndicatorParams{CodNeg: "PETR4"})`; triagem com `c.Screen(ctx, didi.ScreenParams{...})`; carteira com leitura **e escrita** (`AddMovement`, `ImportPortfolio`, `PortfolioSales`, `SetAssetClass`...) |
 
 Indicadores são **estatísticas derivadas** (float64, nunca persistidas) sobre a
 série escolhida; a resposta declara `source`, `covered` (recorte efetivamente
@@ -237,7 +237,7 @@ O servidor fala stdio e expõe dezesseis tools somente-leitura:
 `search_instruments`, `get_price_history`, `get_latest_quotes`,
 `get_coverage` (com blocos de eventos, séries de referência e contagens da
 carteira), `list_imports`, `get_corporate_events`, `get_adjusted_history`,
-`get_indicators`, `get_signals`, `compare_with_benchmark`, `get_real_return`
+`get_indicators`, `get_signals`, `screen_signals`, `compare_with_benchmark`, `get_real_return`
 e, para a carteira, `get_portfolio_positions`, `get_portfolio_performance`,
 `get_portfolio_income`, `get_portfolio_statement` e `get_portfolio_sales`
 (vendas por mês e classe: insumo, não imposto). As cinco da carteira

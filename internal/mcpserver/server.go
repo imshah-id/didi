@@ -23,6 +23,7 @@ import (
 	"github.com/phbpx/didi/internal/indicators"
 	"github.com/phbpx/didi/internal/portfolio"
 	"github.com/phbpx/didi/internal/query"
+	"github.com/phbpx/didi/internal/screen"
 	"github.com/phbpx/didi/internal/signals"
 	"github.com/phbpx/didi/internal/types/civil"
 	"github.com/phbpx/didi/internal/types/dec"
@@ -259,6 +260,36 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *por
 		return nil, out, err
 	})
 
+	sc := screen.New(svc, sg)
+	addTool(s, &mcp.Tool{
+		Name:        "screen_signals",
+		Title:       "Find instruments by signal criteria",
+		Annotations: readOnly,
+		Description: "Instruments whose dated signals satisfy criteria GIVEN BY THE CALLER, with their values, the universe that was looked at and the instruments that could not be evaluated. Use it for 'which tickers are in this condition?' instead of calling get_signals ticker by ticker or picking tickers from memory. " +
+			"Each criterion compares ONE signal with ONE number using >=, <=, >, < or =; criteria are joined by AND. There is no OR, no arithmetic between signals and no weighting. The result is alphabetical by ticker unless 'order_by' names ONE signal with 'direction' asc or desc. " +
+			"Signals accepted: " + strings.Join(signals.Scalar, ", ") + ". Ratios are fractions (a 5% yield or return is 0.05); median_volume_21d and prices are in BRL; at_52w_high/low are 0 or 1. " +
+			"The base holds NO built-in thresholds, criteria or lists: the numbers must come from the user, or you must state them as your own assumption before using them. " +
+			"Default universe: cash market, round lot (codbdi 02), last observation within 5 weekdays of the last trading day of the base; change it with 'codbdi', 'tickers' or 'max_stale_days'. " +
+			"ALWAYS report 'universe', 'matched' and 'not_evaluated': an instrument without a signal used in the criteria or the order is not evaluated, which is neither a pass nor a fail (absence is not zero). Rows carry last_close, median_volume_21d and distributions_count_12m as context: read a yield together with them. " +
+			"The base has no sector classification and no fundamentals, so sector diversification and the sustainability of a distribution cannot be checked here; say so if the user's goal depends on them. " +
+			"The result is the set that satisfies the criteria, in the order asked: it is NOT a selection, a ranking of quality or a portfolio. Choosing among the rows, weighing them and concluding is yours, and you must say so (ADR-0001 rule 2-A). Paginated: follow 'next_cursor' with the same arguments. " +
+			ManualEventsNote + " " + AdviceCaveat,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in screenIn) (*mcp.CallToolResult, *screen.Result, error) {
+		p := screen.Params{TpMerc: in.TpMerc, CodBDI: in.CodBDI, Tickers: in.Tickers, MaxStaleDays: in.MaxStaleDays, Limit: in.Limit, Cursor: in.Cursor}
+		for _, c := range in.Criteria {
+			p.Criteria = append(p.Criteria, screen.Criterion{Signal: c.Signal, Op: c.Op, Value: c.Value})
+		}
+		if in.OrderBy != "" || in.Direction != "" {
+			p.Order = &screen.Order{Signal: in.OrderBy, Direction: strings.ToLower(in.Direction)}
+		}
+		var err error
+		if p.Today, err = optDate(in.Today, "today"); err != nil {
+			return nil, nil, err
+		}
+		out, err := sc.Compute(ctx, p)
+		return nil, out, err
+	})
+
 	addTool(s, &mcp.Tool{
 		Name:        "compare_with_benchmark",
 		Title:       "Compare with a benchmark",
@@ -489,6 +520,25 @@ type signalsIn struct {
 	TpMerc string `json:"tpmerc,omitempty" jsonschema:"Market type filter."`
 	CodBDI string `json:"codbdi,omitempty" jsonschema:"BDI filter; required when the ticker has more than one series."`
 	Today  string `json:"today,omitempty" jsonschema:"Reference date for 'days since' and 'upcoming' (YYYY-MM-DD; default today)."`
+}
+
+type screenCriterionIn struct {
+	Signal string  `json:"signal" jsonschema:"One scalar signal name, e.g. the ones listed in the tool description."`
+	Op     string  `json:"op" jsonschema:"Comparison: >=, <=, >, < or =."`
+	Value  float64 `json:"value" jsonschema:"Threshold given by the user or declared by you as an assumption. Ratios are fractions (5% = 0.05)."`
+}
+
+type screenIn struct {
+	Criteria     []screenCriterionIn `json:"criteria,omitempty" jsonschema:"Criteria joined by AND; each compares one signal with one number. Empty lists the whole universe."`
+	OrderBy      string              `json:"order_by,omitempty" jsonschema:"ONE signal to order by; omit for alphabetical order by ticker. Requires 'direction'."`
+	Direction    string              `json:"direction,omitempty" jsonschema:"asc or desc; required with 'order_by'."`
+	CodBDI       string              `json:"codbdi,omitempty" jsonschema:"BDI of the universe (default 02, round lot; any when 'tickers' is given). 12 = real-estate funds, whose distributions exist only if imported."`
+	TpMerc       string              `json:"tpmerc,omitempty" jsonschema:"Market type of the universe (default 010, cash)."`
+	Tickers      []string            `json:"tickers,omitempty" jsonschema:"Restrict the universe to these tickers."`
+	MaxStaleDays *int                `json:"max_stale_days,omitempty" jsonschema:"Drop instruments whose last observation is more than this many weekdays before the last trading day of the base (default 5)."`
+	Limit        int                 `json:"limit,omitempty" jsonschema:"Rows per page (default 25, max 100)."`
+	Cursor       string              `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page, with the same arguments."`
+	Today        string              `json:"today,omitempty" jsonschema:"Reference date for 'days since' (YYYY-MM-DD; default today)."`
 }
 
 type compareIn struct {

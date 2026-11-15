@@ -225,6 +225,9 @@ func Validate(criteria []Criterion, order *Order) error {
 		}
 	}
 	if order != nil {
+		if strings.ContainsAny(order.Signal, ",;+ ") {
+			return fmt.Errorf("screen: order %q names more than one signal; the result is ordered by at most one (%s)", order.Signal, Rule)
+		}
 		if err := checkSignal(order.Signal); err != nil {
 			return err
 		}

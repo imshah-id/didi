@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,24 @@ func TestRoutes(t *testing.T) {
 	code, _, out = get(t, srv, "/v1/signals?codneg=PETR4&today=2024-01-10")
 	if code != 200 || len(out["signals"].([]any)) == 0 || len(out["unavailable"].([]any)) == 0 {
 		t.Errorf("signals: %d %v", code, out)
+	}
+
+	// Screen: the caller's criteria over the signals (PRD-F12).
+	code, _, out = get(t, srv, "/v1/screen?today=2024-01-10&where="+url.QueryEscape("trailing_yield_12m>0")+"&where="+url.QueryEscape("last_close>=1")+"&order=trailing_yield_12m:desc")
+	if code != 200 || out["matched"].(float64) != 1 || len(out["rows"].([]any)) != 1 || out["ordered_by"].(map[string]any)["direction"] != "desc" || len(out["criteria"].([]any)) != 2 {
+		t.Errorf("screen: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/screen?order=last_close,return_21d:desc")
+	if code != 400 || !strings.Contains(out["error"].(string), "rule 2-A") {
+		t.Errorf("screen with two order signals: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1/screen?where="+url.QueryEscape("last_distribution>1"))
+	if code != 400 {
+		t.Errorf("screen on a structured signal: %d %v", code, out)
+	}
+	code, _, out = get(t, srv, "/v1")
+	if _, ok := out["routes"].(map[string]any)["GET /v1/screen"]; code != 200 || !ok {
+		t.Errorf("index lacks the screen route: %v", out["routes"])
 	}
 
 	// CSV dialects on series routes.

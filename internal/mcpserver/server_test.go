@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -86,7 +87,7 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"search_instruments": false, "get_price_history": false, "get_latest_quotes": false, "get_coverage": false, "list_imports": false,
-		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "compare_with_benchmark": false, "get_real_return": false,
+		"get_corporate_events": false, "get_adjusted_history": false, "get_indicators": false, "get_signals": false, "screen_signals": false, "compare_with_benchmark": false, "get_real_return": false,
 		"get_portfolio_positions": false, "get_portfolio_performance": false, "get_portfolio_income": false, "get_portfolio_statement": false, "get_portfolio_sales": false}
 	for _, tl := range tools.Tools {
 		if _, ok := want[tl.Name]; !ok {
@@ -125,6 +126,18 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 				t.Errorf("%s description lacks the manual-import note (PRD-F12 §5)", tl.Name)
 			}
 		}
+		// ADR-0001 rule 2-A: the screen says whose criteria these are, that the
+		// result is not a selection, and offers no threshold of its own.
+		if tl.Name == "screen_signals" {
+			for _, must := range []string{"NO RECOMMENDATIONS", "GIVEN BY THE CALLER", "NOT a selection", "not_evaluated", "import-csv", "rule 2-A"} {
+				if !strings.Contains(tl.Description, must) {
+					t.Errorf("screen_signals description lacks %q", must)
+				}
+			}
+			if regexp.MustCompile(`[a-z_0-9]\s*(>=|<=|>|<|=)\s*\d`).MatchString(tl.Description) {
+				t.Error("screen_signals description carries a ready-made criterion (rule 2-A item 3)")
+			}
+		}
 		// ADR-0002 decorrência (b): portfolio tools carry their own caveat.
 		if strings.HasPrefix(tl.Name, "get_portfolio_") {
 			if !strings.Contains(tl.Description, "PORTFOLIO SEMANTICS") || !strings.Contains(tl.Description, "NO RECOMMENDATIONS") {
@@ -161,8 +174,8 @@ func TestNoPortfolioHidesTools(t *testing.T) {
 			t.Errorf("tool %s exposed with --no-portfolio", tl.Name)
 		}
 	}
-	if len(tools.Tools) != 11 {
-		t.Errorf("tools = %d, want 11", len(tools.Tools))
+	if len(tools.Tools) != 12 {
+		t.Errorf("tools = %d, want 12", len(tools.Tools))
 	}
 	out := call(t, cs, "get_coverage", map[string]any{})
 	if _, ok := out["portfolio"]; ok {
@@ -220,6 +233,53 @@ func TestPortfolioToolsThroughMCP(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Error("unknown portfolio should be a tool error")
+	}
+}
+
+func TestScreenThroughMCP(t *testing.T) {
+	cs, im, dir := connect(t)
+	d1, d2 := civil.Of(2024, 1, 2), civil.Of(2024, 1, 3)
+	loadFile(t, im, dir,
+		cotahisttest.Cash("PETR4", d1, 4000),
+		cotahisttest.Cash("PETR4", d2, 4100),
+		cotahisttest.Cash("VALE3", d1, 7000),
+		cotahisttest.Cash("VALE3", d2, 7100),
+	)
+	out := call(t, cs, "screen_signals", map[string]any{
+		"criteria": []map[string]any{{"signal": "last_close", "op": ">=", "value": 50}}, "today": "2024-01-04"})
+	rows := out["rows"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["codneg"] != "VALE3" || out["matched"].(float64) != 1 || out["ordered_by"] != nil {
+		t.Errorf("screen: %v", out)
+	}
+	if u := out["universe"].(map[string]any); u["size"].(float64) != 2 || u["codbdi"] != "02" || u["reference_date"] != "2024-01-03" {
+		t.Errorf("universe: %v", u)
+	}
+	// Ordered by one signal, explicitly.
+	out = call(t, cs, "screen_signals", map[string]any{"order_by": "last_close", "direction": "desc", "today": "2024-01-04"})
+	if rows := out["rows"].([]any); len(rows) != 2 || rows[0].(map[string]any)["codneg"] != "VALE3" {
+		t.Errorf("ordered: %v", out["rows"])
+	}
+	// Nobody has cash events here: ordering by yield evaluates no one and
+	// says why, instead of listing zeros.
+	out = call(t, cs, "screen_signals", map[string]any{"order_by": "trailing_yield_12m", "direction": "desc", "today": "2024-01-04"})
+	if ne := out["not_evaluated"].([]any); len(out["rows"].([]any)) != 0 || len(ne) != 1 || ne[0].(map[string]any)["count"].(float64) != 2 {
+		t.Errorf("not evaluated: %v", out)
+	}
+	// Rule 2-A violations are tool errors.
+	for _, bad := range []map[string]any{
+		{"order_by": "last_close"},
+		{"order_by": "last_close,return_21d", "direction": "desc"},
+		{"criteria": []map[string]any{{"signal": "last_close+return_21d", "op": ">", "value": 1}}},
+		{"criteria": []map[string]any{{"signal": "last_close", "op": "!=", "value": 1}}},
+		{"criteria": []map[string]any{{"signal": "upcoming_payments", "op": ">", "value": 0}}},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "screen_signals", Arguments: bad})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError {
+			t.Errorf("%v should be a tool error", bad)
+		}
 	}
 }
 

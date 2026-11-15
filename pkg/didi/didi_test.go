@@ -54,6 +54,18 @@ func TestFacade(t *testing.T) {
 	if _, err := c.Events(ctx, didi.EventsParams{CodNeg: "PETR4"}); err != nil {
 		t.Error(err)
 	}
+	// Screen: the caller's criterion over the signals (PRD-F12).
+	crit, err := didi.ParseScreenCriterion("last_close>=100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr, err := c.Screen(ctx, didi.ScreenParams{Criteria: []didi.ScreenCriterion{crit}, Today: civil.Of(2024, 1, 4)})
+	if err != nil || sr.Matched != 1 || sr.Rows[0].CodNeg != "PETR4" || sr.OrderedBy != nil || sr.Universe.Size != 1 {
+		t.Fatalf("screen: %v %+v", err, sr)
+	}
+	if _, err := didi.ParseScreenOrder("last_close,return_21d:desc"); err == nil {
+		t.Error("two order signals accepted")
+	}
 	if st, err := c.Status(ctx); err != nil || st.Observations != 2 {
 		t.Errorf("status: %v %+v", err, st)
 	}
