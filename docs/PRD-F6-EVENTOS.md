@@ -565,6 +565,53 @@ julho e de saldos remanescentes), mas fica registrado.
 
 Fonte: <https://tmc.com.br/economia/eurofarma-pagara-r-929-milhoes-em-dividendos-aos-acionistas/>.
 
+**15/11/2026 — documentos pendentes e importações falhadas.** Investigação
+dos 165 documentos `pending` e das 2 importações `failed` que o `didi
+status` mostra.
+
+*Importações falhadas.* São as duas primeiras tentativas dos anuais
+`COTAHIST_A2025.ZIP` e `COTAHIST_A2026.ZIP` em 08/11/2026 (trailer com 2
+registros a menos; uma linha de 246 bytes). Os mesmos arquivos foram
+importados com sucesso minutos depois (importações #7 e #8), e 2025 e 2026
+têm cobertura completa (250 e 217 pregões). É histórico, não lacuna; nada a
+fazer.
+
+*Documentos pendentes.* 162 dos 165 são de outubro de 2022 a fevereiro de
+2023, os primeiros meses do formulário estruturado. Três causas:
+
+| Causa | Docs | O que é | Desfecho |
+| --- | --- | --- | --- |
+| Data de pagamento em ordem americana | 28 | Os formulários **enviados até 03/11/2022** imprimem a célula como MM/DD/AAAA, sem hora; a partir de 04/11/2022 é dd/mm/aaaa, embora o cabeçalho siga com carimbo americano até o início de 2023. Em 04/11 há os dois | leitor corrigido |
+| Data vazia do .NET | 23 | `01/01/0001` na data de pagamento (ou numa parcela): a companhia ainda não tinha fixado a data | lida como "sem data" |
+| Denominação social em branco | várias, combinadas com as acima | o formulário não trazia o nome da companhia | nome vem do índice IPE (`company_from_index` no documento) |
+| Arquivo vazio da CVM | 111 | PDF de 2 KB só com a página de índice, entregues entre 15/12/2022 e 11/01/2023, de 87 companhias | **sem solução na fonte** |
+| Outros | 3 | JBS (1271778): valor bruto de R$ 4,4 bilhões por ação, erro da companhia. Panatlântica (1559266, 1559267): PDF livre da companhia ("Anexo 5.3.1"), não o formulário | seguem pendentes; entrada manual se interessar |
+
+A regra da data foi medida nos 193 formulários antigos da base: último
+envio com data inequivocamente americana em 03/11/2022, primeiro com
+dd/mm em 04/11/2022. No dia da virada o leitor fica com a leitura que é
+data válida e não é anterior à data-com; se as duas servem, não adivinha e
+o documento continua pendente. **Nenhum documento já importado tinha data
+trocada:** todos os antigos importados foram enviados de 04/11 em diante
+(o único de envio anterior foi reentregue em dezembro já em dd/mm).
+
+Reprocessado na base principal com `didi events update --retry-pending
+--no-fetch` (revisão 3062 → 3098): **51 documentos importados, 65 eventos
+criados** (com data-com de dez/2021 a dez/2022), 38 linhas que já existiam
+por protocolo posterior, 5 substituídas por reapresentação, 21 de ISIN sem
+cotação (debêntures e CRIs). Nenhum par novo para revisão. Pendentes: 165 →
+114.
+
+*O que fica.* Os 111 arquivos vazios são a lacuna real: proventos de fim de
+2022 de 87 companhias (Bradesco, B3, Hypera, Localiza, Vivo, entre outras),
+dos quais só 24 têm outro documento importado com a mesma data de
+referência. Fica fora da janela de yield de 12 meses, mas subestima o
+retorno ajustado de quem atravessa dezembro de 2022. A CVM continua
+servindo o arquivo vazio (testado em 15/11/2026 para um deles). Saídas:
+entrada manual por CSV (`events import-csv`) ou outra fonte. A cobertura
+passa a declarar a lacuna em `known_gaps`, com a contagem de documentos não
+lidos por ano de entrega.
+
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
 na Fase 6 do roadmap, fica como PRD próprio: usa o mesmo mecanismo de

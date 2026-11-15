@@ -14,7 +14,11 @@
 //     and list the installments in a separate table, with a dot as decimal
 //     separator and sometimes without a date yet; that table is not keyed by
 //     ISIN;
-//   - the same form also reports debentures (ISIN …DBS…), BDRs and units.
+//   - the same form also reports debentures (ISIN …DBS…), BDRs and units;
+//   - the first forms (sent until 03/11/2022) print the payment date as
+//     MM/DD/YYYY; later legacy forms keep US timestamps in the header but
+//     dd/mm in that cell; "01/01/0001" is an empty date; the company name
+//     may be blank (see resolvePaymentDates and AdoptCompany).
 package proventos
 
 import (
@@ -35,18 +39,19 @@ const ValueScale = 11
 
 // Report is one parsed Formulário de Proventos.
 type Report struct {
-	Company       string        `json:"company"`
-	LinkedDocDate civil.Date    `json:"linked_doc_date"` // "Protocolo IPE" block: date of the corporate document
-	LinkedDocCode string        `json:"linked_doc_code"` // e.g. 009512IPE140120260104192086-89
-	LinkedDocText string        `json:"linked_doc_text"` // category/type/subject text next to it, raw
-	CorporateAct  string        `json:"corporate_act"`   // text under "Ato Societário" (AGO/E, RCA, Outros...)
-	ApprovalDate  civil.Date    `json:"approval_date"`
-	LastDateWith  civil.Date    `json:"last_date_with_rights"` // data-com
-	Protocol      string        `json:"protocol"`
-	Version       int           `json:"version"`
-	SentDate      civil.Date    `json:"sent_date"`
-	Lines         []Line        `json:"lines"`
-	Installments  []Installment `json:"installments,omitempty"`
+	Company          string        `json:"company"`
+	CompanyFromIndex bool          `json:"company_from_index,omitempty"` // the form left the name blank; taken from the IPE index
+	LinkedDocDate    civil.Date    `json:"linked_doc_date"`              // "Protocolo IPE" block: date of the corporate document
+	LinkedDocCode    string        `json:"linked_doc_code"`              // e.g. 009512IPE140120260104192086-89
+	LinkedDocText    string        `json:"linked_doc_text"`              // category/type/subject text next to it, raw
+	CorporateAct     string        `json:"corporate_act"`                // text under "Ato Societário" (AGO/E, RCA, Outros...)
+	ApprovalDate     civil.Date    `json:"approval_date"`
+	LastDateWith     civil.Date    `json:"last_date_with_rights"` // data-com
+	Protocol         string        `json:"protocol"`
+	Version          int           `json:"version"`
+	SentDate         civil.Date    `json:"sent_date"`
+	Lines            []Line        `json:"lines"`
+	Installments     []Installment `json:"installments,omitempty"`
 	// Problems are validation failures. A Report with Problems must not
 	// produce confirmed events.
 	Problems []string `json:"problems,omitempty"`
@@ -62,6 +67,8 @@ type Line struct {
 	Updated     string     `json:"updated"`      // Sim / Não
 	PaymentForm string     `json:"payment_form"` // A Vista / Parcelado
 	PaymentDate civil.Date `json:"payment_date"` // zero when Parcelado (see Installments)
+
+	paymentText string // the cell as printed; resolved once the header is known
 }
 
 // Installment is one row of the "Parcelamento" table. The date may be unset
@@ -201,8 +208,10 @@ func Parse(words []pdftext.Word) (*Report, error) {
 	rep.CorporateAct = strings.Join(act, " ")
 
 	// Approval / data-com: first line after the label row that has dates.
+	legacy := false // header dates printed as .NET US-culture timestamps
 	if l, ok := nextLineWith(lines, iAprov, dateRe); ok {
 		var err error
+		legacy = len(strings.Fields(l.text(0, rightColX))) > 1
 		if rep.ApprovalDate, err = parseDate(l.text(0, rightColX)); err != nil {
 			problem("data de aprovação: %v", err)
 		}
@@ -252,6 +261,7 @@ func Parse(words []pdftext.Word) (*Report, error) {
 		problem("seção Parcelamento não encontrada: o documento pode estar truncado")
 	}
 	rep.Lines = parseRows(lines[bodyStart:bodyEnd], cols, problem)
+	resolvePaymentDates(rep, legacy, problem)
 	if len(rep.Lines) == 0 {
 		problem("nenhuma linha de provento encontrada")
 	}
@@ -385,11 +395,9 @@ func parseRows(body []line, cols columns, problem func(string, ...any)) []Line {
 		// installments table) and, in some real reports, for "A Vista" rows
 		// whose date the company has not fixed yet. Both are legitimate: the
 		// date stays unset; only data-com matters for price adjustment.
-		if date := strings.Join(r[6].parts, " "); date != "" {
-			if ln.PaymentDate, err = parseDate(date); err != nil {
-				problem("ISIN %s: data de pagamento: %v", ln.ISIN, err)
-			}
-		}
+		// How to read it depends on the generation of the form, known only
+		// from the header: see resolvePaymentDates.
+		ln.paymentText = strings.Join(r[6].parts, " ")
 		out = append(out, ln)
 	}
 	return out
@@ -410,7 +418,7 @@ func parseInstallments(after []line, problem func(string, ...any)) []Installment
 			break // anything else below the table ends it
 		}
 		ins := Installment{GrossText: right}
-		if left != "" {
+		if left != "" && !emptyDotNetDateRe.MatchString(left) { // .NET's empty date: not fixed yet
 			d, err := parseDate(left)
 			if err != nil {
 				problem("parcela: data %q: %v", left, err)
@@ -426,10 +434,34 @@ func parseInstallments(after []line, problem func(string, ...any)) []Installment
 	return out
 }
 
+// ProblemNoCompany is reported when the form leaves "Denominação Social"
+// blank, as the first forms of 2022 often did. A caller that knows the
+// company from another source (the IPE index) may fill Report.Company and
+// drop this problem with AdoptCompany.
+const ProblemNoCompany = "denominação social vazia"
+
+// AdoptCompany fills a blank company name from a trusted outside source and
+// clears the corresponding problem. It reports whether it did.
+func (r *Report) AdoptCompany(name string) bool {
+	name = strings.TrimSpace(name)
+	if r.Company != "" || name == "" {
+		return false
+	}
+	r.Company, r.CompanyFromIndex = name, true
+	kept := r.Problems[:0]
+	for _, p := range r.Problems {
+		if p != ProblemNoCompany {
+			kept = append(kept, p)
+		}
+	}
+	r.Problems = kept
+	return true
+}
+
 // validate applies the acceptance rules of PRD-F6 RF-12.
 func validate(rep *Report, problem func(string, ...any)) {
 	if rep.Company == "" {
-		problem("denominação social vazia")
+		problem(ProblemNoCompany)
 	}
 	if rep.Protocol == "" {
 		problem("protocolo do provento vazio")
@@ -465,9 +497,73 @@ func validate(rep *Report, problem func(string, ...any)) {
 	}
 }
 
+// The payment-date cell of the first forms (PRD-F6 §14, 15/11/2026). Measured
+// on the 193 legacy forms of the real base: every form SENT up to 03/11/2022
+// prints the cell as MM/DD/YYYY without a time; from 04/11/2022 on it is
+// dd/mm/yyyy, while the header kept its US timestamps until early 2023. On
+// 04/11/2022 itself both renderings exist. A cell of "01/01/0001" is .NET's
+// empty date: the company had not fixed the payment.
+var (
+	lastUSPaymentDay  = civil.Of(2022, 11, 3)
+	mixedPaymentDay   = civil.Of(2022, 11, 4)
+	emptyDotNetDateRe = regexp.MustCompile(`^0?1/0?1/0001\b`)
+)
+
+// resolvePaymentDates turns each line's payment cell into a date.
+func resolvePaymentDates(rep *Report, legacy bool, problem func(string, ...any)) {
+	for i := range rep.Lines {
+		ln := &rep.Lines[i]
+		text := strings.TrimSpace(ln.paymentText)
+		// Blank for "Parcelado" rows (see the installments table) and, in
+		// some real reports, for "A Vista" rows whose date the company has
+		// not fixed yet. Both are legitimate: the date stays unset; only
+		// data-com matters for price adjustment.
+		if text == "" || emptyDotNetDateRe.MatchString(text) {
+			continue
+		}
+		d, err := paymentDate(text, legacy, rep.SentDate, rep.LastDateWith)
+		if err != nil {
+			problem("ISIN %s: data de pagamento: %v", ln.ISIN, err)
+			continue
+		}
+		ln.PaymentDate = d
+	}
+}
+
+func paymentDate(text string, legacy bool, sent, com civil.Date) (civil.Date, error) {
+	br, brErr := parseDateOrder(text, false)
+	hasTime := len(strings.Fields(text)) > 1
+	if !legacy || hasTime || sent.IsZero() || sent.After(mixedPaymentDay) {
+		return br, brErr // parseDate semantics: US only with a time component
+	}
+	us, usErr := parseDateOrder(text, true)
+	if !sent.After(lastUSPaymentDay) {
+		return us, usErr
+	}
+	// The cut-over day: keep the reading that is a date and is not before
+	// the data-com; when that does not single one out, do not guess.
+	okBR := brErr == nil && (com.IsZero() || !br.Before(com))
+	okUS := usErr == nil && (com.IsZero() || !us.Before(com))
+	switch {
+	case okBR && okUS && br == us:
+		return br, nil
+	case okBR && !okUS:
+		return br, nil
+	case okUS && !okBR:
+		return us, nil
+	}
+	return civil.Date{}, fmt.Errorf("%q: day and month cannot be told apart in a form sent on %s", text, sent)
+}
+
 // parseDate accepts "dd/mm/yyyy" and the legacy "M/D/YYYY h:mm:ss AM"
 // (US order whenever a time component is present).
 func parseDate(s string) (civil.Date, error) {
+	return parseDateOrder(s, false)
+}
+
+// parseDateOrder is parseDate with the order forced to month/day when us is
+// true; a time component forces it regardless.
+func parseDateOrder(s string, us bool) (civil.Date, error) {
 	s = strings.TrimSpace(s)
 	if !dateRe.MatchString(s) {
 		return civil.Date{}, fmt.Errorf("%q is not dd/mm/yyyy", s)
@@ -475,7 +571,7 @@ func parseDate(s string) (civil.Date, error) {
 	fields := strings.Fields(s)
 	parts := strings.Split(fields[0], "/")
 	a, b, y := parts[0], parts[1], parts[2]
-	usOrder := len(fields) > 1 // a time component means .NET US culture
+	usOrder := us || len(fields) > 1 // a time component means .NET US culture
 	day, month := a, b
 	if usOrder {
 		day, month = b, a

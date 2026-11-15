@@ -174,6 +174,15 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 				problems = append(problems, fmt.Sprintf("file is a %d-byte stub: the CVM served only the index page", size))
 			}
 		} else {
+			// The first forms of 2022 often left "Denominação Social" blank;
+			// the IPE index that listed the document names the company.
+			if rep.Company == "" {
+				var indexed string
+				if err := s.db.QueryRowContext(ctx, `SELECT company FROM event_documents WHERE id = ?`, docID).Scan(&indexed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return nil, err
+				}
+				rep.AdoptCompany(indexed)
+			}
 			problems = append(problems, rep.Problems...)
 			if len(ext.Warnings) > 0 && len(rep.Problems) > 0 {
 				problems = append(problems, "pdf warnings: "+strings.Join(ext.Warnings, "; "))

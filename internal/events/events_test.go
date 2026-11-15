@@ -259,6 +259,10 @@ func TestPendingAndUnavailable(t *testing.T) {
 	if len(un) != 1 {
 		t.Errorf("unavailable: %+v", un)
 	}
+	// A document that could not be read is a gap the coverage declares.
+	if cov, _ := e.ev.EventsCoverage(e.ctx); !strings.Contains(strings.Join(cov.KnownGaps, " "), "1 CVM document(s) could not be read") {
+		t.Errorf("coverage does not declare the pending document: %q", cov.KnownGaps)
+	}
 	// Unavailable documents are retried on the next run.
 	ff.docs[link("400", 1)] = report("4000", 1, "BRGHSTACNOR1", "1,00000000000", civil.Of(2024, 1, 3))
 	pr, _ = e.ev.ProcessDocuments(e.ctx, events.ProcessOptions{Fetcher: ff})

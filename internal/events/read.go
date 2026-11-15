@@ -246,6 +246,30 @@ func (s *Service) EventsCoverage(ctx context.Context) (*Coverage, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Documents listed by the CVM that could not be read: their distributions
+	// are missing unless a later filing repeated them.
+	prows, err := s.db.QueryContext(ctx, `SELECT substr(COALESCE(delivery_date, '?'), 1, 4), COUNT(*) FROM event_documents WHERE status = 'pending' GROUP BY 1 ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	var pending int64
+	var byYear []string
+	for prows.Next() {
+		var year string
+		var n int64
+		if err := prows.Scan(&year, &n); err != nil {
+			prows.Close()
+			return nil, err
+		}
+		pending += n
+		byYear = append(byYear, fmt.Sprintf("%d delivered in %s", n, year))
+	}
+	prows.Close()
+	if pending > 0 {
+		c.KnownGaps = append(c.KnownGaps, fmt.Sprintf(
+			"%d CVM document(s) could not be read (%s; see `didi events pending`): distributions declared only in them are missing from the base, which understates distributions and event-adjusted returns around those dates.",
+			pending, strings.Join(byYear, ", ")))
+	}
 	// What the refiling rule would do, without doing it: read-only.
 	outcome, err := resolveRefilings(ctx, s.db, keys, false)
 	if err != nil {

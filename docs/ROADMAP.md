@@ -463,6 +463,18 @@ próprio antes de começar.
 > EUFA3 decidido no mesmo dia com evidência externa (retificação do lucro
 > de 2024 na AGO/E de 30/04/2026): ambos valem, marcado (revisão 3037);
 > atos abertos em zero, seis pares revisados.
+>
+> **15/11/2026, pendentes e falhas:** bases atualizadas (cotações até
+> 13/11, CDI, IPCA, eventos da CVM). As 2 importações `failed` são
+> tentativas antigas dos anuais de 2025 e 2026, refeitas com sucesso no
+> mesmo dia: histórico, não lacuna. Dos 165 documentos pendentes, 51 eram do
+> primeiro formato do formulário (até 03/11/2022 a data de pagamento vinha
+> em ordem americana; `01/01/0001` é data vazia; nome da companhia em
+> branco): leitor corrigido e base reprocessada (revisão 3098, 65 eventos de
+> 2022). Ficam 114: 111 arquivos vazios servidos pela CVM (dez/2022–jan/2023,
+> 87 companhias), sem solução na fonte, e 3 formulários com erro da
+> companhia. A cobertura passa a declarar os documentos não lidos em
+> `known_gaps`. Detalhe no PRD-F6 §14. 109 testes. Binário 0.15.5.
 > 108 testes. Binário 0.15.4.
 >
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio

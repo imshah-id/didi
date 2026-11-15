@@ -98,3 +98,67 @@ type joinedErr string
 func (e joinedErr) Error() string { return string(e) }
 
 func errorsJoin(ps []string) error { return joinedErr(strings.Join(ps, "; ")) }
+
+// firstGeneration rewrites the default report as the first forms printed it:
+// US timestamps in the header and the given text in the payment cell.
+func firstGeneration(approval, com, sent, payment string) []pdftext.Word {
+	var out []pdftext.Word
+	for _, w := range proventostest.Words(proventostest.Default()) {
+		switch {
+		case w.Text == "23/04/2026" && w.X > 300: // sent date
+			w.Text = sent
+			out = append(out, w, shift(w, 47, "6:23:22"), shift(w, 85, "PM"))
+		case w.Text == "23/04/2026" && w.X < 100: // approval
+			w.Text = approval
+			out = append(out, w, shift(w, 47, "12:00:00"), shift(w, 89, "AM"))
+		case w.Text == "24/04/2026": // data-com
+			w.Text = com
+			out = append(out, w, shift(w, 47, "12:00:00"), shift(w, 89, "AM"))
+		case w.Text == "08/05/2026": // payment cell, never with a time
+			w.Text = payment
+			out = append(out, w)
+		default:
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// The first forms (sent until 03/11/2022) print the payment date as
+// MM/DD/YYYY without a time; from 04/11/2022 the cell is dd/mm/yyyy although
+// the header keeps its US timestamps; "01/01/0001" is .NET's empty date
+// (PRD-F6 §14, measured on the real base).
+func TestFirstGenerationPaymentDate(t *testing.T) {
+	for _, c := range []struct {
+		name                         string
+		approval, com, sent, payment string
+		want                         civil.Date
+		problem                      string
+	}{
+		{"US order, unambiguous", "10/31/2022", "11/10/2022", "10/31/2022", "11/24/2022", civil.Of(2022, 11, 24), ""},
+		{"US order, day and month both ≤ 12", "9/30/2022", "10/31/2022", "10/20/2022", "11/10/2022", civil.Of(2022, 11, 10), ""},
+		{"last US day", "11/3/2022", "11/10/2022", "11/3/2022", "12/20/2022", civil.Of(2022, 12, 20), ""},
+		{"after the cut-over the cell is dd/mm", "11/7/2022", "11/21/2022", "11/8/2022", "01/12/2022", civil.Of(2022, 12, 1), ""},
+		{"cut-over day, only the US reading is after the data-com", "11/3/2022", "11/10/2022", "11/4/2022", "12/01/2022", civil.Of(2022, 12, 1), ""},
+		{"cut-over day, only dd/mm is a date", "11/3/2022", "11/10/2022", "11/4/2022", "25/11/2022", civil.Of(2022, 11, 25), ""},
+		{"cut-over day, both readings fit: do not guess", "11/3/2022", "11/10/2022", "11/4/2022", "11/12/2022", civil.Date{}, "cannot be told apart"},
+		{"empty .NET date means no payment date yet", "12/1/2022", "12/12/2022", "12/1/2022", "01/01/0001", civil.Date{}, ""},
+	} {
+		rep, err := proventos.Parse(firstGeneration(c.approval, c.com, c.sent, c.payment))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		problems := strings.Join(rep.Problems, "; ")
+		if c.problem == "" && problems != "" {
+			t.Errorf("%s: problems: %s", c.name, problems)
+			continue
+		}
+		if c.problem != "" && !strings.Contains(problems, c.problem) {
+			t.Errorf("%s: want a problem with %q, got %q", c.name, c.problem, problems)
+			continue
+		}
+		if got := rep.Lines[0].PaymentDate; got != c.want {
+			t.Errorf("%s: payment date %s, want %s", c.name, got, c.want)
+		}
+	}
+}
