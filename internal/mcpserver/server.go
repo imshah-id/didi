@@ -283,7 +283,7 @@ func New(svc *query.Service, ev *events.Service, bm *benchmarks.Service, pf *por
 			"Default universe: cash market, round lot (codbdi 02), last observation within 5 weekdays of the last trading day of the base; change it with 'codbdi', 'tickers' or 'max_stale_days'. " +
 			"Rows carry last_close, median_volume_21d and distributions_count_12m as context: read a yield together with them. Paginated: follow 'next_cursor' with the same arguments. " +
 			"The base has no sector classification and no fundamentals, so sector diversification and the sustainability of a distribution cannot be checked here; say so if the user's goal depends on them. " +
-			"Before relying on trailing_yield_12m, call get_coverage: when its events block reports 'acts_with_several_form_versions' above zero, the same distribution may be counted twice, so check the events of the instruments you keep with get_corporate_events. " +
+			"Before relying on trailing_yield_12m, call get_coverage: when its events block reports 'unsettled_refiled_acts' above zero, the same distribution may be counted twice, so check the events of the instruments you keep with get_corporate_events. " +
 			ScreenReporting + " " +
 			ManualEventsNote + " " + AdviceCaveat,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in screenIn) (*mcp.CallToolResult, *screen.Result, error) {

@@ -35,22 +35,50 @@ type refileLine struct {
 // version from another protocol is paired with the closest survivor within
 // the tolerance, one pairing per (lower version, survivor), and cancelled
 // pointing to it. Lower-version lines left unpaired stay confirmed and come
-// back as suspects for manual review. It returns the ids it cancelled.
-func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([]int64, []NearDupPair, error) {
-	var cancelled []int64
-	var suspects []NearDupPair
+// back as suspects for manual review, unless a person already declared the
+// pair distinct (MarkDistinct): reviewed pairs are never paired nor listed.
+//
+// With apply false nothing is written: the outcome says what would be done,
+// which is how the coverage counts unsettled acts on a read-only path.
+func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey, apply bool) (refileOutcome, error) {
+	var out refileOutcome
+	reviewed, err := loadReviewed(ctx, q)
+	if err != nil {
+		return out, err
+	}
 	seen := map[refileKey]bool{}
 	for _, k := range keys {
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
+		before := len(out.cancelled) + len(out.suspects)
+		if err := out.resolveGroup(ctx, q, k, reviewed, apply); err != nil {
+			return out, err
+		}
+		if len(out.cancelled)+len(out.suspects) > before {
+			out.acts++
+		}
+	}
+	return out, nil
+}
+
+// refileOutcome is what resolveRefilings did, or would do.
+type refileOutcome struct {
+	cancelled []int64       // lines replaced by a refiling
+	suspects  []NearDupPair // lower-version lines left for a person
+	acts      int           // acts with at least one of the two
+}
+
+// resolveGroup settles one act.
+func (out *refileOutcome) resolveGroup(ctx context.Context, q store.Querier, k refileKey, reviewed map[pairKey]bool, apply bool) error {
+	{
 		lines, err := loadRefileGroup(ctx, q, k)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		if len(lines) < 2 {
-			continue
+			return nil
 		}
 		maxV := 0
 		for _, l := range lines {
@@ -67,7 +95,7 @@ func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([
 			}
 		}
 		if len(olds) == 0 {
-			continue // same version under different protocols: distinct forms of the same day
+			return nil // same version under different protocols: distinct forms of the same day
 		}
 		// Pairings already made by earlier runs or earlier imports count
 		// against the one-per-version allowance.
@@ -79,14 +107,14 @@ func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([
 		rows, err := q.QueryContext(ctx, `SELECT e.superseded_by, d.version FROM events e JOIN event_documents d ON d.id = e.document_id
 			WHERE e.status = 'cancelado' AND e.superseded_by IN (`+placeholders(len(ids))+`)`, ids...)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		for rows.Next() {
 			var sid int64
 			var v int
 			if err := rows.Scan(&sid, &v); err != nil {
 				rows.Close()
-				return nil, nil, err
+				return err
 			}
 			claimed[[2]int64{int64(v), sid}] = true
 		}
@@ -101,6 +129,9 @@ func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([
 			for _, s := range survivors {
 				if s.protocol == o.protocol {
 					continue // same protocol: RF-13 territory
+				}
+				if reviewed[mkPair(o.id, s.id)] {
+					continue // a person said these two are distinct distributions
 				}
 				pairs = append(pairs, pair{o, s, relDiff(o.value, s.value)})
 			}
@@ -127,17 +158,20 @@ func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([
 			claimed[[2]int64{int64(p.o.version), p.s.id}] = true
 			reason := fmt.Sprintf("replaced by event #%d: the same act restated in form version %d under protocol %s (value %s → %s)",
 				p.s.id, p.s.version, p.s.protocol, FormatValue(p.o.value), FormatValue(p.s.value))
+			out.cancelled = append(out.cancelled, p.o.id)
+			if !apply {
+				continue
+			}
 			if _, err := q.ExecContext(ctx, `UPDATE events SET status = 'cancelado', superseded_by = ?, reason = ? WHERE id = ?`, p.s.id, reason, p.o.id); err != nil {
-				return nil, nil, err
+				return err
 			}
 			if _, err := q.ExecContext(ctx, `UPDATE events SET supersedes_id = ? WHERE id = ? AND supersedes_id IS NULL`, p.o.id, p.s.id); err != nil {
-				return nil, nil, err
+				return err
 			}
 			if err := logChange(ctx, q, p.o.id, "superseded", map[string]any{"status": "confirmado", "value": FormatValue(p.o.value)},
 				map[string]any{"status": "cancelado", "superseded_by": p.s.id, "value": FormatValue(p.s.value)}, "refiling of the same act under a new protocol", nil); err != nil {
-				return nil, nil, err
+				return err
 			}
-			cancelled = append(cancelled, p.o.id)
 		}
 		for _, o := range olds {
 			p, ok := closest[o.id]
@@ -146,14 +180,14 @@ func resolveRefilings(ctx context.Context, q store.Querier, keys []refileKey) ([
 			}
 			com, _ := civil.Parse(k.com)
 			pay, _ := civil.Parse(o.payment)
-			suspects = append(suspects, NearDupPair{
+			out.suspects = append(out.suspects, NearDupPair{
 				ISIN: k.isin, ComDate: com, PaymentDate: pay,
 				EventA: o.id, ValueA: FormatValue(o.value), EventB: p.s.id, ValueB: FormatValue(p.s.value),
 				Note: fmt.Sprintf("same act refiled (version %d → %d) but values differ by %.1f%% or the refiled line is already taken: not paired", o.version, p.s.version, p.rel*100),
 			})
 		}
 	}
-	return cancelled, suspects, nil
+	return nil
 }
 
 // loadRefileGroup lists the confirmed CVM lines of one act. A line's version

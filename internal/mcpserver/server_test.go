@@ -130,7 +130,7 @@ func TestToolsDiscoverableWithSemantics(t *testing.T) {
 		// result is not a selection, and offers no threshold of its own.
 		if tl.Name == "screen_signals" {
 			for _, must := range []string{"NO RECOMMENDATIONS", "GIVEN BY THE CALLER", "NOT a selection", "import-csv", "rule 2-A",
-				"REPORTING IS MANDATORY", "'summary'", "could NOT be evaluated", "your own assumption", "acts_with_several_form_versions"} {
+				"REPORTING IS MANDATORY", "'summary'", "could NOT be evaluated", "your own assumption", "unsettled_refiled_acts"} {
 				if !strings.Contains(tl.Description, must) {
 					t.Errorf("screen_signals description lacks %q", must)
 				}

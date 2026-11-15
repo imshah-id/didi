@@ -95,7 +95,9 @@ outro) substitui linha a linha os eventos da versão anterior, que ficam
 `cancelado` apontando para a nova; `didi events dedup` aplica as mesmas
 regras a uma base carregada antes delas e lista o que sobra para revisão
 (`--dry-run` mostra o resultado sem alterar nada; `didi events coverage`
-avisa quando há atos com mais de uma versão do formulário ainda confirmada);
+avisa enquanto houver reapresentação em aberto; um par que a regra não
+decide se resolve com `didi events cancel` ou, quando os dois proventos
+existem, com `didi events distinct ID_A ID_B --reason "..."`);
 toda ação manual exige `--reason` e vai para a trilha de auditoria.
 
 Fonte: Portal de Dados Abertos da CVM (índice IPE + PDFs do Formulário de

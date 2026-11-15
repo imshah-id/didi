@@ -285,10 +285,11 @@ func (s *Service) ImportDocumentFile(ctx context.Context, docID int64, path stri
 	for _, ln := range rep.Lines {
 		keys = append(keys, refileKey{isin: ln.ISIN, approval: dateKey(rep.ApprovalDate), com: dateKey(rep.LastDateWith)})
 	}
-	refiled, _, err := resolveRefilings(ctx, tx, keys)
+	outcome, err := resolveRefilings(ctx, tx, keys, true)
 	if err != nil {
 		return nil, err
 	}
+	refiled := outcome.cancelled
 	res.Refiled = len(refiled)
 
 	rev, err := store.Revision(ctx, tx)

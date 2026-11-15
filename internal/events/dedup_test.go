@@ -86,8 +86,8 @@ func TestDedupExistingBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cov.RefiledActs != 1 || !strings.Contains(strings.Join(cov.KnownGaps, " "), "counted twice") {
-		t.Errorf("coverage before dedup: acts=%d gaps=%q", cov.RefiledActs, cov.KnownGaps)
+	if cov.UnsettledActs != 1 || !strings.Contains(strings.Join(cov.KnownGaps, " "), "counted twice") {
+		t.Errorf("coverage before dedup: acts=%d gaps=%q", cov.UnsettledActs, cov.KnownGaps)
 	}
 	// The dry run reports the same counts and changes nothing.
 	before, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
@@ -204,5 +204,101 @@ func TestDedupKeepsEqualInstallmentsOfOneDocument(t *testing.T) {
 	}
 	if again, _ := e.ev.Dedup(e.ctx); again.Restored != 0 || live() != 1 {
 		t.Errorf("manual cancellation undone: %+v live=%d", *again, live())
+	}
+}
+
+// A person settles a pair the rule does not decide by declaring both events
+// distinct (PRD-F6 §14): the pair leaves the review list and the coverage,
+// is never paired by the refiling rule, and can be given back to the rules.
+func TestReviewedPairIsNeitherListedNorPaired(t *testing.T) {
+	e := newEnv(t)
+	e.seedQuotes("q.txt", civil.Of(2024, 1, 2), []dec.Cents{4000, 4010, 4020, 4030})
+	for _, d := range []struct {
+		id      int64
+		version int
+	}{{1, 1}, {2, 2}} {
+		e.db.Exec(`INSERT INTO event_documents(id, source, protocol, version, cnpj, company, category, link, status) VALUES (?, 'cvm_ipe', ?, ?, '33', 'X', 'Relatório Proventos', 'l', 'imported')`, d.id, d.id*100, d.version)
+	}
+	ins := func(isin string, doc int64, value int64, com string) int64 {
+		r, err := e.db.Exec(`INSERT INTO events(isin, type, approval_date, com_date, ex_date, value, currency, status, source, document_id, line_no, created_at)
+			VALUES (?, 'provento_dinheiro', '2024-02-01', ?, '2024-02-06', ?, 'R$', 'confirmado', 'cvm_ipe', ?, (SELECT COUNT(*) + 1 FROM events WHERE document_id = ?), 'now')`, isin, com, value, doc, doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := r.LastInsertId()
+		return id
+	}
+	// Act A: version 1 says 1.20, version 2 says 0.60: 50% apart, the rule
+	// leaves it for a person. Act B: 1.000 and 1.005, which the rule WOULD
+	// pair as a refiling.
+	a1 := ins("BRPETRACNOR1", 1, 120000000000, "2024-02-05")
+	a2 := ins("BRPETRACNOR1", 2, 60000000000, "2024-02-05")
+	b1 := ins("BRPETRACNOR1", 1, 100000000000, "2024-03-05")
+	b2 := ins("BRPETRACNOR1", 2, 100500000000, "2024-03-05")
+	other := ins("BRVALEACNOR0", 1, 50000000000, "2024-02-05")
+
+	cov, _ := e.ev.EventsCoverage(e.ctx)
+	if cov.UnsettledActs != 2 || cov.ReviewedPairs != 0 {
+		t.Fatalf("coverage before: unsettled=%d reviewed=%d", cov.UnsettledActs, cov.ReviewedPairs)
+	}
+	pre, _ := e.ev.PreviewDedup(e.ctx)
+	if pre.Refiled != 1 || len(pre.Suspects) != 1 || pre.Suspects[0].EventA != a1 || pre.Suspects[0].EventB != a2 {
+		t.Fatalf("before the review: %+v", *pre)
+	}
+
+	// What is not a review.
+	for name, err := range map[string]error{
+		"no reason":       e.ev.MarkDistinct(e.ctx, a1, a2, " "),
+		"same event":      e.ev.MarkDistinct(e.ctx, a1, a1, "r"),
+		"different ISIN":  e.ev.MarkDistinct(e.ctx, a1, other, "r"),
+		"unknown event":   e.ev.MarkDistinct(e.ctx, a1, 9999, "r"),
+		"nothing to undo": e.ev.WithdrawDistinct(e.ctx, a1, a2, "r"),
+	} {
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// Both pairs are declared distinct; the order of the ids does not matter.
+	if err := e.ev.MarkDistinct(e.ctx, a2, a1, "dividend in one form, interest on equity in the other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ev.MarkDistinct(e.ctx, b1, b2, "two distributions of almost the same value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ev.MarkDistinct(e.ctx, a1, a2, "again"); err == nil {
+		t.Error("marked twice")
+	}
+	res, err := e.ev.Dedup(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Refiled != 0 || res.Cancelled != 0 || len(res.Suspects) != 0 || res.Reviewed != 2 {
+		t.Fatalf("after the review: %+v", *res)
+	}
+	live, _ := e.ev.List(e.ctx, events.ListParams{ISIN: "BRPETRACNOR1"})
+	if len(live.Events) != 4 {
+		t.Errorf("a review must not change the events: %d live", len(live.Events))
+	}
+	cov, _ = e.ev.EventsCoverage(e.ctx)
+	if cov.UnsettledActs != 0 || cov.ReviewedPairs != 2 || strings.Contains(strings.Join(cov.KnownGaps, " "), "counted twice") {
+		t.Errorf("coverage after: unsettled=%d reviewed=%d gaps=%q", cov.UnsettledActs, cov.ReviewedPairs, cov.KnownGaps)
+	}
+
+	// Given back to the rules, the near pair is a refiling again.
+	if err := e.ev.WithdrawDistinct(e.ctx, b2, b1, "read the wrong document"); err != nil {
+		t.Fatal(err)
+	}
+	cov, _ = e.ev.EventsCoverage(e.ctx)
+	if cov.UnsettledActs != 1 || cov.ReviewedPairs != 1 {
+		t.Errorf("coverage after withdrawing: unsettled=%d reviewed=%d", cov.UnsettledActs, cov.ReviewedPairs)
+	}
+	res, _ = e.ev.Dedup(e.ctx)
+	if res.Refiled != 1 || len(res.Suspects) != 0 || res.Reviewed != 1 {
+		t.Errorf("after withdrawing: %+v", *res)
+	}
+	// A cancelled event cannot be half of a new review.
+	if err := e.ev.MarkDistinct(e.ctx, b1, b2, "r"); err == nil {
+		t.Error("review of a cancelled event accepted")
 	}
 }

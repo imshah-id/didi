@@ -449,9 +449,18 @@ próprio antes de começar.
 > → 8,0 %). A duplicata exata passou a exigir outro documento e `dedup`
 > ganhou a restauração (`restored`); aplicado à base (revisão 3020).
 > Veredito pare a par no PRD-F6 §14: 11 cancelamentos aceitos e aplicados
-> (revisão 3031), 4 pares em que ambos valem, 1 indeciso (EUFA3). Fica a
-> limitação de não haver marca de "par revisado": seis pares seguem
-> listados e a cobertura segue avisando. 107 testes. Binário 0.15.3.
+> (revisão 3031), 4 pares em que ambos valem, 1 indeciso (EUFA3). Ficava a
+> limitação de não haver marca de "par revisado". 107 testes. Binário
+> 0.15.3.
+>
+> **15/11/2026, marca de par revisado:** `didi events distinct A B --reason
+> R [--withdraw]` registra na trilha que dois eventos confirmados são
+> proventos distintos; o par não é mais pareado nem listado. Na cobertura,
+> `acts_with_several_form_versions` deu lugar a `unsettled_refiled_acts`
+> (só o que está de fato aberto, calculado pela própria regra sem escrever)
+> e entrou `reviewed_pairs`. Sem mudança de schema. Base principal: cinco
+> pares marcados (revisão 3036), atos abertos de 6 para 1 (EUFA3, indeciso).
+> 108 testes. Binário 0.15.4.
 >
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio
 > import --format b3` passa a aceitar também o extrato de **Movimentação**
@@ -575,7 +584,8 @@ próprio antes de começar.
 > não avaliados e por quê), dizer de quem são os critérios, dizer que o
 > resultado não é seleção. O resultado ganhou `summary`, a frase pronta com
 > esses números, e a primeira nota manda repeti-la. A descrição também
-> passou a mandar olhar `acts_with_several_form_versions` em `get_coverage`
+> passou a mandar olhar `acts_with_several_form_versions` (desde a marca de
+> par revisado, `unsettled_refiled_acts`) em `get_coverage`
 > antes de confiar em yield. Terceiro roteiro, mesmo pedido dos R$ 40 mil,
 > base já deduplicada: o assistente escreveu "346 ações […]; 47 passaram no
 > filtro e 70 não puderam ser avaliadas por não terem proventos confirmados

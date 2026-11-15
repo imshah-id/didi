@@ -144,12 +144,13 @@ type Coverage struct {
 	IndexImports  []IndexImportRow `json:"index_imports"`
 	OpenProposals int64            `json:"open_proposals"`
 	Orphans       int64            `json:"orphan_events"` // confirmed events whose ISIN is not in the quote base
-	// RefiledActs counts corporate acts whose confirmed CVM lines come from
-	// more than one form version: either refilings `didi events dedup` has
-	// not been applied to, or pairs it leaves for a person. Until settled
-	// they may count the same distribution twice.
-	RefiledActs int64    `json:"acts_with_several_form_versions"`
-	KnownGaps   []string `json:"known_gaps"`
+	// UnsettledActs counts corporate acts with a refiling still open: lines
+	// that `didi events dedup` would replace, or pairs it leaves for a
+	// person and nobody has reviewed yet (cancelled one, or declared both
+	// distinct). Until settled they may count the same distribution twice.
+	UnsettledActs int64    `json:"unsettled_refiled_acts"`
+	ReviewedPairs int64    `json:"reviewed_pairs"` // pairs a person declared distinct
+	KnownGaps     []string `json:"known_gaps"`
 }
 
 // CountRow is one aggregate of events.
@@ -245,10 +246,20 @@ func (s *Service) EventsCoverage(ctx context.Context) (*Coverage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.RefiledActs = int64(len(keys)); c.RefiledActs > 0 {
+	// What the refiling rule would do, without doing it: read-only.
+	outcome, err := resolveRefilings(ctx, s.db, keys, false)
+	if err != nil {
+		return nil, err
+	}
+	reviewed, err := loadReviewed(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	c.ReviewedPairs = int64(len(reviewed))
+	if c.UnsettledActs = int64(outcome.acts); c.UnsettledActs > 0 {
 		c.KnownGaps = append(c.KnownGaps, fmt.Sprintf(
-			"%d corporate act(s) have confirmed distributions from more than one version of the CVM form: refilings not yet settled, so the same distribution may be counted twice and trailing distributions and yields may be overstated. "+
-				"`didi events dedup --dry-run` shows which ones the refiling rule would settle and which need a person; say this when reporting yields.", c.RefiledActs))
+			"%d corporate act(s) have a refiling of the CVM form not yet settled, so the same distribution may be counted twice and trailing distributions and yields may be overstated. "+
+				"`didi events dedup --dry-run` shows which ones the refiling rule would settle and which need a person (`didi events cancel`, or `didi events distinct` when both are real); say this when reporting yields.", c.UnsettledActs))
 	}
 	return c, nil
 }

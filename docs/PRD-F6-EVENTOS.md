@@ -497,6 +497,44 @@ continua avisando de possível contagem em dobro. Não proponho
 transformar "mesmo protocolo de provento, versão maior vence" em regra
 automática: EUFA3 mostra que o campo sozinho não basta.
 
+**15/11/2026 — marca de par revisado (`didi events distinct`).** Fecha a
+limitação acima. Uma pessoa resolve um par que a regra não decide de dois
+jeitos: cancelando um dos eventos (`cancel`) ou declarando que **ambos
+valem**:
+
+```
+didi events distinct ID_A ID_B --reason "o que os documentos mostram"
+didi events distinct ID_A ID_B --reason "..." --withdraw
+```
+
+- **O que faz.** Registra na trilha de auditoria (`event_changes`, ação
+  `reviewed_distinct` no evento de menor id, com `distinct_from` apontando
+  para o outro) que os dois eventos são proventos distintos. Os eventos não
+  mudam; a revisão da base incrementa. `--withdraw` devolve o par às regras
+  (`review_withdrawn`). Sem tabela nova: o schema continua v5, e a trilha já
+  era lida pela regra de reapresentação para outro fim.
+- **Exigências.** Motivo obrigatório; dois eventos diferentes, do mesmo
+  ISIN, ambos `confirmado`; não marcar duas vezes.
+- **Efeito na regra.** Um par revisado nunca é pareado como reapresentação
+  (mesmo dentro dos 10 %) nem volta em `near_duplicates`; `dedup` informa
+  `reviewed_pairs`. A marca vale para o par, não para o ato: outra linha
+  que apareça no mesmo ato segue as regras.
+- **Efeito na cobertura.** `acts_with_several_form_versions` foi
+  **substituído** por `unsettled_refiled_acts`: atos com reapresentação
+  ainda aberta, isto é, linhas que o `dedup` substituiria ou pares sem
+  revisão. O número antigo contava também atos já resolvidos pela própria
+  regra (versões efetivas iguais) e nunca chegaria a zero. O novo vem da
+  mesma função da regra, rodada sem escrever (`resolveRefilings` com
+  `apply=false`), então leitura e escrita não divergem. A cobertura ganha
+  também `reviewed_pairs`, e a lacuna em `known_gaps` só aparece enquanto
+  houver ato aberto.
+
+Aplicado à base principal em 15/11/2026 (revisão 3031 → 3036): os cinco
+pares de veredito "ambos valem" foram marcados (ALLD3, CAML3 de 27/05,
+CSUD3, MILS3 e LIPR3, este com a ressalva de confiança média no motivo).
+`unsettled_refiled_acts` foi de 6 para 1: resta EUFA3, indeciso de
+propósito, e é só por ele que a lacuna continua aparecendo.
+
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
 na Fase 6 do roadmap, fica como PRD próprio: usa o mesmo mecanismo de

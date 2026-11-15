@@ -14,6 +14,7 @@ type DedupResult struct {
 	Cancelled int           `json:"cancelled"`           // exact duplicates
 	Restored  int           `json:"restored"`            // lines of one document wrongly cancelled as duplicates of each other by an earlier run (PRD-F6 §14)
 	Refiled   int           `json:"refilings_cancelled"` // lines replaced by a refiling of the same act (PRD-F6 §6)
+	Reviewed  int           `json:"reviewed_pairs"`      // pairs a person declared distinct (didi events distinct): neither paired nor listed
 	Revision  int64         `json:"revision"`
 	DryRun    bool          `json:"dry_run"`         // nothing was written: the counts say what a real run would do
 	Suspects  []NearDupPair `json:"near_duplicates"` // what the rules do not decide: left for a person
@@ -126,10 +127,17 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	refiled, suspects, err := resolveRefilings(ctx, tx, keys)
+	reviewed, err := loadReviewed(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
+	res.Reviewed = len(reviewed)
+	// Always applied inside the transaction; a dry run rolls it back.
+	outcome, err := resolveRefilings(ctx, tx, keys, true)
+	if err != nil {
+		return nil, err
+	}
+	refiled, suspects := outcome.cancelled, outcome.suspects
 	res.Refiled = len(refiled)
 	res.Suspects = append(res.Suspects, suspects...)
 	listed := map[[2]int64]bool{}
@@ -158,7 +166,7 @@ func (s *Service) dedup(ctx context.Context, dryRun bool) (*DedupResult, error) 
 			near.Close()
 			return nil, err
 		}
-		if listed[[2]int64{p.EventA, p.EventB}] {
+		if listed[[2]int64{p.EventA, p.EventB}] || reviewed[mkPair(p.EventA, p.EventB)] {
 			continue
 		}
 		p.ComDate, _ = civil.Parse(com)

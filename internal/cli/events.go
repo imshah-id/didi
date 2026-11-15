@@ -33,6 +33,7 @@ Usage: didi events <subcommand> [flags]
   add --isin I --type T --com D (--value V | --factor N/D) [--ex D] [--approval D] [--payment D] --reason R
   replace ID <same flags as add>                         cancel ID and record a corrected event in its place
   cancel ID --reason R
+  distinct ID_A ID_B --reason R [--withdraw]            record that two confirmed events are distinct distributions, not a refiling (reviewed pair)
   coverage                                               what the events base holds
   dedup [--dry-run]                                      cancel exact duplicates across filings and lines replaced by a refiling of the same act; list what is left for review
   import-csv FILE --reason R                             confirmed manual events from a CSV (FII rendimentos, gaps the sources lack)
@@ -76,6 +77,8 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		return a.eventsAdd(ctx, ev, rest[1:], id)
 	case "cancel":
 		return a.eventsCancel(ctx, ev, rest)
+	case "distinct":
+		return a.eventsDistinct(ctx, ev, rest)
 	case "coverage":
 		return a.eventsCoverage(ctx, ev)
 	case "import-csv":
@@ -118,10 +121,10 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 		if res.DryRun {
 			fmt.Fprintln(a.stdout, "dry run: nothing was changed; the counts say what `didi events dedup` would do")
 		}
-		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, %d line(s) of one document restored, base revision %d\n",
-			res.Groups, res.Cancelled, res.Refiled, res.Restored, res.Revision)
+		fmt.Fprintf(a.stdout, "%d duplicate group(s), %d exact duplicate(s) cancelled, %d event(s) replaced by a refiling of the same act, %d line(s) of one document restored, %d pair(s) already reviewed as distinct, base revision %d\n",
+			res.Groups, res.Cancelled, res.Refiled, res.Restored, res.Reviewed, res.Revision)
 		for _, p := range res.Suspects {
-			fmt.Fprintf(a.stdout, "review %s com %s pay %s: #%d %s vs #%d %s — %s (didi events cancel ID --reason ...)\n",
+			fmt.Fprintf(a.stdout, "review %s com %s pay %s: #%d %s vs #%d %s — %s (settle with: didi events cancel ID --reason ... | didi events distinct ID_A ID_B --reason ...)\n",
 				p.ISIN, p.ComDate, p.PaymentDate, p.EventA, p.ValueA, p.EventB, p.ValueB, p.Note)
 		}
 		return 0
@@ -367,7 +370,7 @@ func (a *app) eventsCoverage(ctx context.Context, ev *events.Service) int {
 		a.emit(c)
 		return 0
 	}
-	fmt.Fprintf(a.stdout, "revision %d · confirmed events %s → %s · open proposals %d · orphan ISIN %d\n", c.Revision, c.FirstComDate, c.LastComDate, c.OpenProposals, c.Orphans)
+	fmt.Fprintf(a.stdout, "revision %d · confirmed events %s → %s · open proposals %d · orphan ISIN %d · unsettled refiled acts %d · reviewed pairs %d\n", c.Revision, c.FirstComDate, c.LastComDate, c.OpenProposals, c.Orphans, c.UnsettledActs, c.ReviewedPairs)
 	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SOURCE\tTYPE\tSTATUS\tCOUNT")
 	for _, r := range c.Events {
@@ -693,4 +696,37 @@ func deref64(p *int64) any {
 		return "-"
 	}
 	return *p
+}
+
+// eventsDistinct records (or withdraws) the review of a pair the refiling
+// rule does not decide: both events are real, distinct distributions.
+func (a *app) eventsDistinct(ctx context.Context, ev *events.Service, args []string) int {
+	fs := a.flags("events distinct")
+	reason := fs.String("reason", "", "what the documents show (required)")
+	withdraw := fs.Bool("withdraw", false, "undo a previous 'distinct' for this pair")
+	pos, ok := a.parse(fs, args)
+	if !ok || len(pos) != 2 {
+		fmt.Fprintln(a.stderr, "usage: didi events distinct ID_A ID_B --reason R [--withdraw]")
+		return 2
+	}
+	var ids [2]int64
+	for i, p := range pos {
+		id, err := strconv.ParseInt(p, 10, 64)
+		if err != nil {
+			return a.fail(fmt.Errorf("bad event id %q", p))
+		}
+		ids[i] = id
+	}
+	if *withdraw {
+		if err := ev.WithdrawDistinct(ctx, ids[0], ids[1], *reason); err != nil {
+			return a.fail(err)
+		}
+		fmt.Fprintf(a.stdout, "review withdrawn: #%d and #%d go back to the rules (base revision bumped)\n", ids[0], ids[1])
+		return 0
+	}
+	if err := ev.MarkDistinct(ctx, ids[0], ids[1], *reason); err != nil {
+		return a.fail(err)
+	}
+	fmt.Fprintf(a.stdout, "events #%d and #%d recorded as distinct distributions; both stay confirmed (base revision bumped)\n", ids[0], ids[1])
+	return 0
 }
