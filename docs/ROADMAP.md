@@ -460,6 +460,9 @@ próprio antes de começar.
 > (só o que está de fato aberto, calculado pela própria regra sem escrever)
 > e entrou `reviewed_pairs`. Sem mudança de schema. Base principal: cinco
 > pares marcados (revisão 3036), atos abertos de 6 para 1 (EUFA3, indeciso).
+> EUFA3 decidido no mesmo dia com evidência externa (retificação do lucro
+> de 2024 na AGO/E de 30/04/2026): ambos valem, marcado (revisão 3037);
+> atos abertos em zero, seis pares revisados.
 > 108 testes. Binário 0.15.4.
 >
 > **Estado (09/11/2026, tarde): F11.4 implementada** — `didi portfolio

@@ -483,7 +483,7 @@ diferente, são proventos distintos do mesmo ato.
 | CSUD3 (19/12/2025) | #1312 1,2092 × #1313 0,6288 | protocolos de provento diferentes; "Anual/2025" e "4º tri/2025" | ambos valem |
 | MILS3 (19/08/2024) | #4129 0,0755 × #4128 0,1379 | protocolos de provento diferentes; "3º tri/2024" e "Anual/2024" | ambos valem |
 | LIPR3 (28/04/2023) | #2682 1,8204 × #2685 0,5481 | protocolos de provento diferentes, mesmo período e datas; nada indica correção | ambos valem (confiança média) |
-| EUFA3 (07/05/2026) | #1873 0,0352 × #1872 0,0865 | mesmo protocolo de provento 1513491 (v1 e v2), mas "Anual/2024" e "Anual/2025", entregues juntos; pode ser edição ou dois proventos da mesma AGO | **indeciso**; ambos seguem confirmados |
+| EUFA3 (07/05/2026) | #1873 0,0352 × #1872 0,0865 | mesmo protocolo de provento 1513491 (v1 e v2), mas "Anual/2024" e "Anual/2025", entregues juntos; pode ser edição ou dois proventos da mesma AGO | indeciso nesta rodada; decidido depois (abaixo): ambos valem |
 
 Os cancelamentos da coluna "Veredito" são juízo sobre os documentos, não
 regra. **Aceitos e aplicados em 15/11/2026** com `didi events cancel`, cada
@@ -534,6 +534,36 @@ pares de veredito "ambos valem" foram marcados (ALLD3, CAML3 de 27/05,
 CSUD3, MILS3 e LIPR3, este com a ressalva de confiança média no motivo).
 `unsettled_refiled_acts` foi de 6 para 1: resta EUFA3, indeciso de
 propósito, e é só por ele que a lacuna continua aparecendo.
+
+**15/11/2026 — EUFA3 decidido: ambos valem.** Os formulários não bastavam
+(mesmo protocolo de provento 1513491, v1 "Anual/2024" 0,0352 e v2
+"Anual/2025" 0,0865, entregues juntos), então a decisão veio de fora da
+base:
+
+- notícia de 22/07/2026 sobre comunicado da companhia: depois da assembleia
+  de 30/04/2026 "houve uma retificação na destinação do lucro líquido do
+  exercício encerrado em 2024, ajustando o valor destinado à distribuição de
+  dividendos", a pagar até 31/12/2026 — a mesma AGO/E que aprovou o
+  dividendo de 2025;
+- o histórico da própria base: a AGO de 28/04/2025 já tinha declarado um
+  provento de 2024 (#487, 0,0296), e um complemento de 2024 em 2026 é
+  coerente com isso;
+- uma busca indicou que o calendário de proventos da B3 lista as duas
+  linhas (0,0865 de 2025 e 0,0352 de 2024, ambas com pagamento em
+  31/12/2026); **não li a página da B3 nem a ata diretamente**.
+
+Marcado com `didi events distinct 1873 1872` (revisão 3037).
+`unsettled_refiled_acts` chegou a **zero**, com seis pares revisados, e a
+lacuna de contagem em dobro saiu de `known_gaps`.
+
+O caso confirma a recusa de transformar "mesmo protocolo de provento,
+versão maior vence" em regra: aqui a companhia usou um formulário com duas
+versões para dois proventos. O que não fechou: os totais em reais citados
+na notícia não batem com valor por ação × número de ações para estas duas
+linhas, o que não muda a conclusão (a notícia trata de um pagamento de
+julho e de saldos remanescentes), mas fica registrado.
+
+Fonte: <https://tmc.com.br/economia/eurofarma-pagara-r-929-milhoes-em-dividendos-aos-acionistas/>.
 
 Fase 7 (indicadores e integração) consome `get_adjusted_history` e a
 interface Go do núcleo de eventos. A reconciliação de troca de ticker, ainda
