@@ -1,6 +1,6 @@
 # Didi — Fase 13: saltos sem evento e revisão em lote
 
-**Status:** aceito (15/11/2026), 4ª versão, depois de três rodadas de revisão; §9 acrescentado na implementação da F13.1, aguardando aceite · **Data:** 15/11/2026  
+**Status:** aceito (15/11/2026), 4ª versão, depois de três rodadas de revisão; §9 acrescentado na implementação da F13.1 e aceito em 21/11/2026 · **Data:** 15/11/2026  
 **Base:** [PRD-F6](PRD-F6-EVENTOS.md) (RF-14 detector, RF-15 confirmação),
 [PRD-F8](PRD-F8-SINAIS.md), [PRD-F11](PRD-F11-CARTEIRA.md),
 [PRD-F12](PRD-F12-TRIAGEM.md), [ADR-0001](adr/0001-recomendacoes.md).  
@@ -416,7 +416,7 @@ MCP e HTTP continuam somente leitura. O assistente vê as propostas por
 | Uma passada por comando | Escrito (§3.2) |
 | `--all` fora do universo medido | Saiu da confirmação em lote nesta fase; ficou na rejeição (§3.6, §7) |
 
-## 9. Emendas da implementação (F13.1, 15/11/2026)
+## 9. Emendas da implementação (F13.1, 15/11/2026; aceitas em 21/11/2026)
 
 A implementação da F13.1 rodou na cópia de uma base real e mostrou duas
 coisas que as medições do §2 não podiam ver. As duas viraram mudança de

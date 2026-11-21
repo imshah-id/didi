@@ -664,7 +664,7 @@ próprio antes de começar.
 > passou a apontar rejeição contradita pelo extrato. A evidência aparece em
 > `events list` e `get_corporate_events`. 128 testes.
 >
-> **Duas emendas saíram da implementação (PRD §9), aguardando aceite.** Sem
+> **Duas emendas saíram da implementação (PRD §9), aceitas em 21/11/2026.** Sem
 > a espera de 20 pregões apareceu a queda geral de 26/10/2026: 95 emissores
 > no mesmo dia, 11 deles abrindo a exatamente metade do fechamento com
 > volume normal, que passariam como desdobramento de 1:2 em lote. Entrou a
