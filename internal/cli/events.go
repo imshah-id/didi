@@ -308,8 +308,12 @@ func (a *app) eventsList(ctx context.Context, ev *events.Service, args []string)
 		if !e.PaymentDate.IsZero() {
 			pay = e.PaymentDate.String()
 		}
+		note := truncate(e.Reason, 50)
+		if e.Evidence != "" {
+			note = e.Evidence + " · " + note
+		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			e.ID, e.ISIN, e.Type, e.Status, e.ComDate, ex, pay, e.ValueText, factor, e.Source, doc, truncate(e.Reason, 50))
+			e.ID, e.ISIN, e.Type, e.Status, e.ComDate, ex, pay, e.ValueText, factor, e.Source, doc, note)
 	}
 	tw.Flush()
 	fmt.Fprintf(a.stdout, "%d events · revision %d · ex* = derived from the base calendar\n", len(res.Events), res.Revision)
@@ -395,8 +399,8 @@ func (a *app) eventsCoverage(ctx context.Context, ev *events.Service) int {
 func (a *app) eventsDetect(ctx context.Context, ev *events.Service, args []string) int {
 	fs := a.flags("events detect")
 	threshold := fs.Float64("threshold", 0.25, "minimum relative jump close -> next open")
-	tolerance := fs.Float64("tolerance", 0.02, "max relative distance to a typical ratio")
-	minObs := fs.Int("min-obs", 20, "observations required on each side of the jump")
+	tolerance := fs.Float64("tolerance", events.TypicalTolerance, "max relative distance to a typical ratio")
+	minObs := fs.Int("min-obs", 20, "observations required before the jump")
 	bdi := fs.String("bdi", "", "CODBDI filter")
 	pos, ok := a.parse(fs, args)
 	if !ok {
@@ -406,33 +410,84 @@ func (a *app) eventsDetect(ctx context.Context, ev *events.Service, args []strin
 	if len(pos) > 0 {
 		p.CodNeg = strings.ToUpper(pos[0])
 	}
-	props, err := ev.Detect(ctx, p)
+	res, err := ev.Pass(ctx, p)
 	if err != nil {
 		return a.fail(err)
 	}
 	if a.json {
-		a.emit(props)
+		a.emit(res)
 		return 0
 	}
-	if len(props) == 0 {
-		fmt.Fprintln(a.stdout, "no jumps detected")
-		return 0
-	}
-	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "EVENT\tTICKER\tISIN\tCOM\tEX\tCLOSE\tNEXT OPEN\tRATIO\tTYPE\tLABEL\tNEW")
-	newN := 0
-	for _, p := range props {
-		isNew := "yes"
-		if p.Existing {
-			isNew = "no"
-		} else {
-			newN++
+	if len(res.Proposals) > 0 {
+		tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "EVENT\tTICKER\tISIN\tCOM\tEX\tCLOSE\tNEXT OPEN\tRATIO\tTYPE\tLABEL\tNEW")
+		for _, p := range res.Proposals {
+			isNew := "yes"
+			if p.Existing {
+				isNew = "no"
+			}
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%.4f\t%s\t%s\t%s\n", p.EventID, p.CodNeg, p.ISIN, p.ComDate, p.ExDate, p.Close, p.NextOpen, p.Ratio, p.Type, p.Label, isNew)
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%.4f\t%s\t%s\t%s\n", p.EventID, p.CodNeg, p.ISIN, p.ComDate, p.ExDate, p.Close, p.NextOpen, p.Ratio, p.Type, p.Label, isNew)
+		tw.Flush()
 	}
-	tw.Flush()
-	fmt.Fprintf(a.stdout, "%d jump(s), %d new proposal(s). Confirm: didi events confirm ID --reason \"...\" [--factor N/D]\n", len(props), newN)
+	fmt.Fprintf(a.stdout, "%d jump(s), %d new proposal(s), %d reclassified · base revision %d\n", res.Jumps, res.New, res.Reclassified, res.Revision)
+	a.printOpenProposals(res)
+	fmt.Fprintln(a.stdout, "nothing is applied until confirmed: didi events confirm ID --reason \"...\" [--factor N/D] · didi events reject ID --reason \"...\"")
 	return 0
+}
+
+// eventsWrite reports whether an events subcommand changes events, so that
+// the detector pass runs after it (the evidence of a proposal depends on the
+// cash events and on the state of the other classes of the issuer). A dry
+// run changes nothing; detect is the pass itself.
+func eventsWrite(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args[1:] {
+		if a == "--dry-run" || a == "-dry-run" || a == "-h" || a == "--help" {
+			return false
+		}
+	}
+	switch args[0] {
+	case "update", "confirm", "reject", "add", "replace", "cancel", "distinct", "dedup", "import-csv":
+		return true
+	}
+	return false
+}
+
+// detectorPass runs the pass after a command that changed quotes or events
+// and says what it did, when it did something. It never fails the command:
+// the load already happened.
+func (a *app) detectorPass(ctx context.Context) {
+	res, err := events.New(a.db).Pass(ctx, events.DetectParams{})
+	if err != nil {
+		fmt.Fprintln(a.stderr, "didi: detector pass:", err)
+		return
+	}
+	if a.json || (res.New == 0 && res.Reclassified == 0) {
+		return
+	}
+	fmt.Fprintf(a.stdout, "detector: %d new proposal(s), %d reclassified · base revision %d\n", res.New, res.Reclassified, res.Revision)
+	a.printOpenProposals(res)
+}
+
+// printOpenProposals summarises the open detector proposals by evidence.
+func (a *app) printOpenProposals(res *events.PassResult) {
+	total := 0
+	var parts []string
+	for _, k := range []string{events.EvidenceCorroborated, events.EvidenceCorroboratedBySibling, events.EvidenceTypicalRatio, events.EvidenceLevelHeld,
+		events.EvidencePriceMove, events.EvidenceMarketWide, events.EvidenceCashExplained, "unclassified"} {
+		if n := res.Open[k]; n > 0 {
+			total += n
+			parts = append(parts, fmt.Sprintf("%s %d", k, n))
+		}
+	}
+	if total == 0 {
+		return
+	}
+	fmt.Fprintf(a.stdout, "open proposals: %d (%s) · %d are price jumps with no confirmed event that held their level (didi events list TICKER, didi events detect)\n",
+		total, strings.Join(parts, ", "), res.Unexplained)
 }
 
 func (a *app) eventsConfirm(ctx context.Context, ev *events.Service, args []string) int {

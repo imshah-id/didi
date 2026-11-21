@@ -195,3 +195,60 @@ func TestImportB3Movimentacao(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// The share-event lines of the statement are checked against any share event
+// of the ISIN, whatever its type and status (PRD-F13 §3.2): the type of a
+// detector proposal is a guess from the price ratio, and a rejected proposal
+// that the statement contradicts deserves to be pointed out.
+func TestImportB3MovimentacaoReconcilesByISINNotByType(t *testing.T) {
+	e := newEnv(t)
+	e.seed("COTAHIST.FII", []cotahist.Quote{quote("HGLG11", hglg, "CI", "12", d(2024, 1, 2))})
+	e.add(portfolio.NewMovement{Type: "compra", TradeDate: d(2024, 1, 2), CodNeg: "PETR4", Quantity: 100, Price: 1000})
+	e.add(portfolio.NewMovement{Type: "compra", TradeDate: d(2024, 1, 2), CodNeg: "HGLG11", Quantity: 10, Price: 1000})
+	propose := func(isin, typ, ex string, num, den int64) int64 {
+		r, err := e.db.Exec(`INSERT INTO events(isin, type, com_date, ex_date, ex_date_derived, currency, factor_num, factor_den, status, source, created_at)
+			VALUES (?, ?, ?, ?, 0, 'R$', ?, ?, 'proposto', 'detector', 'now')`, isin, typ, ex, ex, num, den)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := r.LastInsertId()
+		return id
+	}
+	// The detector read a halving of PETR4 as a 1:2 split; the statement
+	// calls it a bonus. Same event, another name.
+	split := propose(petr, events.TypeSplit, "2024-01-04", 2, 1)
+	// A proposal for HGLG11 that somebody rejected; the statement shows the
+	// event happened.
+	rejected := propose(hglg, events.TypeReverseSplit, "2024-01-16", 1, 10)
+	if err := e.ev.Reject(e.ctx, rejected, "looked like a price move"); err != nil {
+		t.Fatal(err)
+	}
+
+	x := buildXLSX(t, [][]any{
+		movHeader,
+		{"Credito", "04/01/2024", "Bonificação em Ativos", "PETR4 - PETROBRAS PN N2", "XP INVESTIMENTOS", 100, "-", "-"},
+		{"Credito", "15/01/2024", "Rendimento", "HGLG11 - CSHG LOGISTICA FII", "RICO", 10, 1.1, 11.0}, // an importable line: a statement of events only is refused
+		{"Credito", "16/01/2024", "Grupamento", "HGLG11 - CSHG LOGISTICA FII", "RICO", 1, "-", "-"},
+	})
+	p := filepath.Join(e.dir, "movimentacao-2024.xlsx")
+	if err := os.WriteFile(p, x, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.pf.Import(e.ctx, portfolio.ImportParams{Path: p, Format: "b3", Reason: "Área do Investidor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(res.Warnings, "\n")
+	for _, want := range []string{
+		"event #" + itoa(split) + " (desdobramento, ex 2024-01-04, 2/1) has status 'proposto'",
+		"the base has it as desdobramento and the statement as bonificacao",
+		"event #" + itoa(rejected) + " (grupamento, ex 2024-01-16, 1/10) was REJECTED, but the statement shows a grupamento there",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("warnings lack %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "nor any other share event") {
+		t.Errorf("an existing event was reported as missing:\n%s", all)
+	}
+}

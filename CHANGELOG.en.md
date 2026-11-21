@@ -18,6 +18,14 @@ release may change contracts. The reasoning behind each phase is in
 - Fix: `didi backup` now also copies the original files kept in
   subdirectories (CVM documents, Banco Central series, manual CSVs,
   statements).
+- Share-event detector (phase 13, first part): it runs on its own after
+  `import`, after `update` (`--no-detect` turns it off) and after every
+  command that changes events; each proposal gets an evidence
+  (`corroborated`, `typical_ratio`, `level_held`, `price_move`,
+  `market_wide`, `cash_explained`...), shown by `events list` and
+  `get_corporate_events`; a rejected jump does not come back; the default
+  tolerance is 4% (the CLI used 2%); it no longer waits 20 sessions after
+  the jump. Nothing is applied without confirmation.
 - Help corrected: `update --events` fetches from the CVM only together with
   `--download`; `update --rates` updates CDI and IPCA; `rates -h` and
   `events replace -h` show usage; the `GET /v1` index lists every portfolio

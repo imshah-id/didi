@@ -1,6 +1,6 @@
 # Didi — Fase 13: saltos sem evento e revisão em lote
 
-**Status:** aceito (15/11/2026), 4ª versão, depois de três rodadas de revisão · **Data:** 15/11/2026  
+**Status:** aceito (15/11/2026), 4ª versão, depois de três rodadas de revisão; §9 acrescentado na implementação da F13.1, aguardando aceite · **Data:** 15/11/2026  
 **Base:** [PRD-F6](PRD-F6-EVENTOS.md) (RF-14 detector, RF-15 confirmação),
 [PRD-F8](PRD-F8-SINAIS.md), [PRD-F11](PRD-F11-CARTEIRA.md),
 [PRD-F12](PRD-F12-TRIAGEM.md), [ADR-0001](adr/0001-recomendacoes.md).  
@@ -415,3 +415,77 @@ MCP e HTTP continuam somente leitura. O assistente vê as propostas por
 | Status em que a conciliação do extrato procura | `confirmado`, `proposto` e `rejeitado`, com mensagem própria para o rejeitado (§3.2) |
 | Uma passada por comando | Escrito (§3.2) |
 | `--all` fora do universo medido | Saiu da confirmação em lote nesta fase; ficou na rejeição (§3.6, §7) |
+
+## 9. Emendas da implementação (F13.1, 15/11/2026)
+
+A implementação da F13.1 rodou na cópia de uma base real e mostrou duas
+coisas que as medições do §2 não podiam ver. As duas viraram mudança de
+regra; ficam aqui porque alteram um documento já aceito.
+
+**Por que as medições não viam.** As 171 propostas do §2 foram contadas com
+o detector antigo, que exigia 20 observações depois do salto. Sem essa
+espera (§3.1), o universo líquido passou a ter **261** propostas, e as 90 a
+mais estão quase todas num único dia.
+
+### 9.1 Evidência nova: `market_wide`
+
+Em 26/10/2026 a base registra uma queda geral: 95 emissores abriram de 25 %
+a 50 % abaixo do fechamento anterior. Cada um virou uma proposta, a maioria
+com cara de bonificação (+33 %, +50 %), nível mantido e aviso. Pior: **onze
+ações líquidas abriram a exatamente metade do fechamento anterior, com
+volume financeiro normal** (CSAN3, CYRE3, RENT3, MRVE3, EZTC3, entre
+outras), e passavam como `corroborated` de 1:2, prontas para confirmação em
+lote.
+
+Um evento sobre ações é de um emissor. Quando muitos emissores sem relação
+saltam no mesmo sentido no mesmo dia, é o mercado (ou o dado daquele dia).
+
+| Regra | |
+| --- | --- |
+| Dia de mercado | 10 ou mais emissores distintos (posições 3 a 6 do ISIN) com proposta aberta no mesmo sentido na mesma data ex |
+| O que seria `corroborated` nesse dia | Vira `typical_ratio`: avisa, e **nunca** entra em lote. Num dia assim, preço e volume não corroboram nada |
+| O resto (`typical_ratio`, `level_held`, `price_move`) | Vira `market_wide`: não avisa; pode ser rejeitado em lote, como `price_move` |
+| `cash_explained` | Não muda |
+| Corroboração por outra classe | Não se aplica a propostas de um dia de mercado |
+
+O limiar de 10 vem da mesma base: um dia comum tem de 0 a 3 saltos; o dia
+26/10/2026 tem 95 emissores, e os seguintes mais movimentados têm de 16 a
+28. Cada proposta guarda quantos emissores saltaram com ela
+(`issuers_same_day`).
+
+### 9.2 Nível mantido exige reter metade do salto
+
+O cenário de aceite "alta de 30 % que volta em três pregões é `price_move`"
+falhava com a regra dos 15 %: metade de um salto pequeno ainda fica a menos
+de 15 % da razão. O nível mantido passou a exigir também que a média dos 5
+pregões retenha **pelo menos metade do salto, em logaritmo**. No universo
+líquido isso mudou duas propostas (CGAS3 e HETA4, altas de 26 % e 31 % que
+ficaram em 7 % e 12 %).
+
+### 9.3 Números depois da implementação
+
+Universo líquido, 261 propostas, com as regras deste documento e das
+emendas:
+
+| Evidência | Propostas |
+| --- | --- |
+| `cash_explained` | 7 |
+| `corroborated` | 42 |
+| `corroborated_by_sibling` | 3 |
+| `typical_ratio` | 27 |
+| `level_held` | 32 |
+| `market_wide` | 75 |
+| `price_move` | 75 |
+
+Na base inteira a passada cria 2.358 propostas em cerca de 3 segundos, e
+uma segunda passada não muda nada. Fora do universo líquido há 111
+`corroborated`, a maior parte em FIIs e BDRs, onde a evidência **não foi
+conferida**: é mais um motivo para a confirmação em lote não ter `--all`.
+
+### 9.4 O que a emenda muda no resto do documento
+
+- §3.3 ganha a evidência `market_wide` e a condição de retenção.
+- §3.4: `market_wide` não conta para o aviso.
+- §3.6: a rejeição em lote vale para `price_move`, `cash_explained` e
+  `market_wide`.
+- §7.2: as corroboradas a conferir antes do primeiro lote passam a ser 45.

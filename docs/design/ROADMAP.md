@@ -647,8 +647,34 @@ próprio antes de começar.
 > 343 tickers líquidos); sem eles a série ajustada sai errada sem aviso
 > (B3SA3 desde 2021: −72 % em vez de −16 %). A fase faz o detector rodar a
 > cada carga, declara os saltos em aberto onde a série ajustada é usada e
-> cria a revisão em lote por classe de evidência. Nada é confirmado nem
-> ajustado automaticamente.
+> cria a revisão em lote por evidência. Nada é confirmado nem ajustado
+> automaticamente.
+>
+> **F13.1 (15/11/2026): implementada.** Detector: salto rejeitado não
+> volta; uma série por ISIN (a fracionária só quando não há outra); sem
+> espera de 20 pregões depois do salto; tolerância única de 4 % (a CLI
+> passava 2 %). `internal/events/evidence.go`: evidência de cada proposta
+> (`corroborated`, `corroborated_by_sibling`, `typical_ratio`, `level_held`,
+> `price_move`, `cash_explained`), com os limiares como constantes nomeadas
+> e a medição ao lado. `events.Pass`: varre a base, registra saltos novos e
+> regrava tipo, fator, rótulo e evidência das propostas abertas do detector,
+> com registro `reclassified` na trilha; roda depois de `import`, `update`
+> (`--no-detect` desliga) e de todo comando que altera eventos. A
+> conciliação do extrato da B3 deixou de depender do tipo do evento e
+> passou a apontar rejeição contradita pelo extrato. A evidência aparece em
+> `events list` e `get_corporate_events`. 128 testes.
+>
+> **Duas emendas saíram da implementação (PRD §9), aguardando aceite.** Sem
+> a espera de 20 pregões apareceu a queda geral de 26/10/2026: 95 emissores
+> no mesmo dia, 11 deles abrindo a exatamente metade do fechamento com
+> volume normal, que passariam como desdobramento de 1:2 em lote. Entrou a
+> evidência `market_wide` (10 ou mais emissores no mesmo sentido no mesmo
+> dia: não avisa, e nada nesse dia é corroborado por preço e volume). E o
+> nível mantido passou a exigir reter metade do salto. Base real, em cópia:
+> 2.358 propostas em cerca de 3 s; no universo líquido, 261 (42
+> corroboradas, 3 por outra classe, 27 de razão típica, 32 de nível
+> mantido, 75 de mercado, 75 de movimento, 7 explicadas por provento);
+> segunda passada sem efeito. A base principal ainda não recebeu a passada.
 
 ### Não planejado
 

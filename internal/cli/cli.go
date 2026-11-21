@@ -139,7 +139,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "adjusted":
 		return a.cmdAdjusted(ctx, rest)
 	case "events":
-		return a.cmdEvents(ctx, rest)
+		code := a.cmdEvents(ctx, rest)
+		if code == 0 && eventsWrite(rest) {
+			a.detectorPass(ctx)
+		}
+		return code
 	case "portfolio":
 		return a.cmdPortfolio(ctx, rest)
 	case "indicators":

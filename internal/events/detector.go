@@ -20,10 +20,12 @@ type DetectParams struct {
 	// open to be considered (default 0.25 = 25%).
 	Threshold float64
 	// Tolerance is how close (relative) the jump must be to a typical ratio
-	// to be labelled with it (default 0.02 = 2%).
+	// to be labelled with it (default TypicalTolerance).
 	Tolerance float64
-	// MinObs is the minimum number of observations on each side of the jump
-	// (default 20).
+	// MinObs is the minimum number of observations BEFORE the ex date
+	// (default 20). Nothing is required after it: a jump on the last
+	// trading day of the base is proposed at once, and what it still lacks
+	// shows in its evidence (PRD-F13 §3.1).
 	MinObs int
 }
 
@@ -42,7 +44,7 @@ type Proposal struct {
 	Label        string     `json:"label"` // "1:10", "+5%", "10:1" or "livre"
 	FactorNum    *int64     `json:"factor_num,omitempty"`
 	FactorDen    *int64     `json:"factor_den,omitempty"`
-	Existing     bool       `json:"existing"` // an open proposal or confirmed event already covers it
+	Existing     bool       `json:"existing"` // an open proposal, a confirmed event or a rejected proposal already covers it
 }
 
 // typical ratios: price factor open_after/close_before -> type, label, qty factor num/den.
@@ -73,9 +75,7 @@ func (s *Service) Detect(ctx context.Context, p DetectParams) ([]Proposal, error
 		p.Threshold = 0.25
 	}
 	if p.Tolerance <= 0 {
-		// The day after an event carries its own intraday move; 2% missed a
-		// real 10:1 reverse split (MGLU3 2024-05-27, open/close ratio 9.72).
-		p.Tolerance = 0.04
+		p.Tolerance = TypicalTolerance
 	}
 	if p.MinObs <= 0 {
 		p.MinObs = 20
@@ -94,7 +94,10 @@ func (s *Service) Detect(ctx context.Context, p DetectParams) ([]Proposal, error
 		where += " AND i.codbdi = ?"
 		args = append(args, p.CodBDI)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.codneg FROM instruments i WHERE `+where+` AND i.obs_count >= ? ORDER BY i.codneg`, append(args, 2*p.MinObs)...)
+	// One series per ISIN: the odd-lot series (BDI 96) repeats the round lot
+	// with noisier prices, and is scanned only when the ISIN has no other.
+	where += ` AND NOT (i.codbdi = '96' AND EXISTS (SELECT 1 FROM instruments j WHERE j.codisi = i.codisi AND j.tpmerc = i.tpmerc AND j.codbdi <> '96'))`
+	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.codneg FROM instruments i WHERE `+where+` AND i.obs_count >= ? ORDER BY i.codneg`, append(args, p.MinObs+1)...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +156,7 @@ func (s *Service) detectInstrument(ctx context.Context, id int64, codneg string,
 	var out []Proposal
 	for i := 1; i < len(obs); i++ {
 		prev, cur := obs[i-1], obs[i]
-		if i < p.MinObs || len(obs)-i < p.MinObs {
+		if i < p.MinObs {
 			continue
 		}
 		if prev.close <= 0 || prev.fatcot != cur.fatcot {
@@ -201,11 +204,13 @@ func (s *Service) detectInstrument(ctx context.Context, id int64, codneg string,
 	return out, nil
 }
 
-// recordProposal inserts the proposal unless an open proposal or a
-// confirmed event already covers the same ISIN and ex date.
+// recordProposal inserts the proposal unless a share event of the same ISIN
+// and ex date already exists as an open proposal, a confirmed event or a
+// REJECTED proposal: a person's "this is not an event" is final, and the
+// detector does not bring the jump back (PRD-F13 §3.1).
 func (s *Service) recordProposal(ctx context.Context, prop *Proposal) error {
 	var existing int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM events WHERE isin = ? AND ex_date = ? AND status IN ('proposto', 'confirmado') AND type IN ('desdobramento', 'grupamento', 'bonificacao') LIMIT 1`,
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM events WHERE isin = ? AND ex_date = ? AND status IN ('proposto', 'confirmado', 'rejeitado') AND type IN ('desdobramento', 'grupamento', 'bonificacao') LIMIT 1`,
 		prop.ISIN, prop.ExDate.String()).Scan(&existing)
 	if err == nil {
 		prop.EventID, prop.Existing = existing, true

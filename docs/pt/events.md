@@ -133,11 +133,25 @@ O detector percorre a série e procura saltos entre o fechamento de um dia e a a
 | Flag | Efeito |
 | --- | --- |
 | `--threshold` | Salto relativo mínimo entre fechamento e abertura seguinte (padrão 0.25) |
-| `--tolerance` | Distância relativa máxima até uma proporção típica (padrão 0.02) |
-| `--min-obs` | Observações exigidas de cada lado do salto (padrão 20) |
+| `--tolerance` | Distância relativa máxima até uma proporção típica (padrão 0.04) |
+| `--min-obs` | Observações exigidas antes do salto (padrão 20); depois dele, nenhuma |
 | `--bdi` | Filtra por código BDI |
 
-Cada salto vira um evento `proposto`. Rodar de novo não duplica propostas: a coluna NEW mostra o que é novo. Uma proposta é uma hipótese; um salto de preço pode ter outras causas.
+Cada salto vira um evento `proposto`. Rodar de novo não duplica propostas, e um salto que você rejeitou não volta: a coluna NEW mostra o que é novo. Uma proposta é uma hipótese; um salto de preço pode ter outras causas, e nada é aplicado à série ajustada nem à carteira antes da sua confirmação.
+
+Você não precisa lembrar de rodar o detector: a mesma passada roda sozinha depois de `didi import`, de `didi update` e de todo comando que altera eventos (`--no-detect` desliga nas cargas). A cada passada, as propostas abertas do detector são reclassificadas e ganham uma **evidência**, que diz o que os preços, o volume e os outros eventos em volta do salto mostram. A evidência descreve os dados; não é nota nem veredito.
+
+| Evidência (`evidence`) | O que os dados mostram |
+| --- | --- |
+| `corroborated` | Razão inteira (1:n ou n:1), o preço ficou no novo patamar e o volume financeiro continuou parecido, como num desdobramento ou grupamento |
+| `corroborated_by_sibling` | Razão inteira e patamar mantido, e outra classe da mesma companhia tem a mesma razão na mesma data, corroborada por conta própria ou já confirmada |
+| `typical_ratio` | Razão típica e patamar mantido, sem a corroboração acima (inclui as razões de bonificação e os saltos recentes) |
+| `level_held` | Sem razão típica, mas o preço ficou no novo patamar |
+| `price_move` | O preço não ficou no novo patamar |
+| `market_wide` | Dez ou mais companhias saltaram no mesmo sentido no mesmo dia: é o mercado, não um evento de uma companhia |
+| `cash_explained` | Um provento em dinheiro confirmado com a mesma data ex explica a queda |
+
+A evidência aparece em `didi events list` e em `get_corporate_events`, com os números que a decidiram. Ela erra: uma cisão passa pelos mesmos testes de um desdobramento, e uma queda de mercado pode manter o volume. Por isso continua valendo a regra de que só a sua confirmação aplica um evento.
 
 ### 5. Confirmar ou rejeitar uma proposta
 

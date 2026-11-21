@@ -17,6 +17,14 @@ de cada fase está em [`docs/design/ROADMAP.md`](docs/design/ROADMAP.md).
 - Correção: `didi backup` passa a copiar também os arquivos originais em
   subpastas (documentos da CVM, séries do Banco Central, CSVs manuais,
   extratos).
+- Detector de eventos sobre ações (fase 13, primeira parte): roda sozinho
+  depois de `import`, de `update` (`--no-detect` desliga) e de todo comando
+  que altera eventos; cada proposta ganha uma evidência (`corroborated`,
+  `typical_ratio`, `level_held`, `price_move`, `market_wide`,
+  `cash_explained`...), visível em `events list` e `get_corporate_events`;
+  um salto rejeitado não volta; tolerância padrão de 4 % (a CLI usava 2 %);
+  não espera mais 20 pregões depois do salto. Nada é aplicado sem
+  confirmação.
 - Ajuda corrigida: `update --events` só baixa da CVM junto com `--download`;
   `update --rates` atualiza CDI e IPCA; `rates -h` e `events replace -h`
   mostram o uso; o índice `GET /v1` lista todas as rotas da carteira.

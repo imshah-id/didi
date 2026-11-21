@@ -93,9 +93,12 @@ type Event struct {
 	SupersedesID  *int64          `json:"supersedes_id,omitempty"`
 	SupersededBy  *int64          `json:"superseded_by,omitempty"`
 	Detail        json.RawMessage `json:"detail,omitempty"`
-	Reason        string          `json:"reason,omitempty"`
-	CreatedAt     string          `json:"created_at"`
-	Revision      *int64          `json:"revision,omitempty"`
+	// Evidence is what the data around a detector proposal show about it
+	// (PRD-F13 §3.3); empty for every other event.
+	Evidence  string `json:"evidence,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	CreatedAt string `json:"created_at"`
+	Revision  *int64 `json:"revision,omitempty"`
 }
 
 // Factor returns the adjustment factor of the event as a rational
@@ -204,6 +207,14 @@ func scanEvent(sc interface{ Scan(...any) error }) (Event, error) {
 	e.SupersedesID, e.SupersededBy, e.Revision = nullInt(sup), nullInt(supBy), nullInt(rev)
 	if detail != "" {
 		e.Detail = json.RawMessage(detail)
+		if e.Source == "detector" || e.Status == StatusProposed {
+			var d struct {
+				Evidence string `json:"evidence"`
+			}
+			if json.Unmarshal(e.Detail, &d) == nil {
+				e.Evidence = d.Evidence
+			}
+		}
 	}
 	return e, nil
 }

@@ -21,6 +21,7 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	from := fs.String("from", "", "start of the download window (exclusive, YYYY-MM-DD); default: last observation")
 	maxDays := fs.Int("max-days", 30, "refuse to download more weekdays than this in one run")
 	withEvents := fs.Bool("events", false, "also update corporate events from the CVM (indexes of the current and previous year, new PDFs); fetches from the CVM only together with --download, otherwise processes what is already in <data>/incoming/cvm")
+	noDetect := fs.Bool("no-detect", false, "do not run the price-jump detector after the load")
 	withRates := fs.Bool("rates", false, "also update the CDI and IPCA series from the Banco Central (for benchmarks and real returns)")
 	pos, ok := a.parse(fs, args)
 	if !ok {
@@ -49,6 +50,11 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 			if err != nil {
 				a.fail(err)
 			}
+		}
+		// Once, after quotes and events are in: the evidence of a proposal
+		// depends on both (PRD-F13 §3.2).
+		if !*noDetect {
+			a.detectorPass(ctx)
 		}
 	}()
 	o := updater.Options{Download: *download, MaxDays: *maxDays, Log: a.stderr}

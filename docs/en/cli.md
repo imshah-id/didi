@@ -58,12 +58,13 @@ Almost every output carries `revision N`: a counter that goes up on every change
 Imports COTAHIST files (B3's historical quote series), in `.TXT` or `.ZIP`.
 
 ```sh
-didi import [--no-keep] <file>...
+didi import [--no-keep] [--no-detect] <file>...
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--no-keep` | off | Does not copy the source file into the data directory. By default the original is preserved. |
+| `--no-detect` | off | Does not run the price-jump detector after the load. By default it runs once, at the end of the command (see `events detect`). |
 
 Each file produces an import record. Lines identical to ones that already exist count as duplicated; lines that diverge from an observation already stored become **conflicts**: the existing data is kept and the decision is yours (see `conflicts` and `resolve`). If some file fails, the others are processed and the command exits with code `1`.
 
@@ -83,7 +84,7 @@ ok   COTAHIST_A2024.ZIP #12 in 9.4s
 Imports the new files from an input folder and, optionally, downloads the missing daily files from B3.
 
 ```sh
-didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates]
+didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates] [--no-detect]
 ```
 
 `dir` is the input folder; without it, `incoming` inside the data directory is used (`~/.didi/incoming`). `COTAHIST*.ZIP` and `COTAHIST*.TXT` files already imported are skipped.
@@ -95,6 +96,7 @@ didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates]
 | `--max-days N` | `30` | Refuses to download more weekdays than this in one run. Above the limit, import a monthly or yearly file first. |
 | `--events` | off | Also updates the corporate events from the CVM, the Brazilian securities regulator (indexes of the current and the previous year, new PDFs). Indexes and documents are downloaded only together with `--download`; without it, only the indexes and PDFs already on disk are imported. |
 | `--rates` | off | Also updates the Banco Central reference series used in comparisons: CDI (the Brazilian interbank deposit rate) and IPCA (the official consumer price index). |
+| `--no-detect` | off | Does not run the price-jump detector after the load. |
 
 If the window exceeds `--max-days`, the command fails and suggests downloading `COTAHIST_A<year>.ZIP` or `COTAHIST_M<mm><year>.ZIP` manually into the input folder.
 
@@ -400,7 +402,7 @@ didi events docs --status superseded
 
 ### `didi events detect`
 
-Proposes share events (split, reverse split, bonus issue) from price jumps between one day's close and the next day's open. The proposals stay in the `proposto` status until you confirm or reject them.
+Runs the detector pass: it looks for price jumps between one day's close and the next day's open, records the new ones as proposals of share events (split, reverse split, bonus issue) and reclassifies every open detector proposal, storing type, factor and evidence. The proposals stay in the `proposto` status until you confirm or reject them; none is applied before that. The same pass runs on its own after `import`, after `update` and after every command that changes events.
 
 ```sh
 didi events detect [TICKER] [--threshold X] [--tolerance X] [--min-obs N] [--bdi B]
@@ -409,11 +411,11 @@ didi events detect [TICKER] [--threshold X] [--tolerance X] [--min-obs N] [--bdi
 | Flag | Default | Meaning |
 |---|---|---|
 | `--threshold` | `0.25` | Minimum relative jump between the close and the next open. |
-| `--tolerance` | `0.02` | Maximum relative distance between the jump and a typical split, reverse-split or bonus-issue ratio. |
-| `--min-obs` | `20` | Observations required on each side of the jump. |
+| `--tolerance` | `0.04` | Maximum relative distance between the jump and a typical split, reverse-split or bonus-issue ratio. |
+| `--min-obs` | `20` | Observations required **before** the jump. Nothing is required after it: a jump on the last trading day of the base is proposed at once. |
 | `--bdi` | — | `CODBDI` filter. |
 
-Without a ticker, it examines every instrument in the cash market. The `NEW` column says whether the proposal is new or already existed.
+Without a ticker, it examines every instrument in the cash market; the odd-lot series (BDI 96) is examined only when the instrument has no other. The `NEW` column says whether the proposal is new or the jump already had a proposed, confirmed or rejected event: a rejected jump does not come back. The final summary counts the open proposals by evidence (see [Corporate events](events.md)).
 
 ```sh
 didi events detect MGLU3

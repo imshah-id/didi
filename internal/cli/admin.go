@@ -15,6 +15,7 @@ import (
 func (a *app) cmdImport(ctx context.Context, args []string) int {
 	fs := a.flags("import")
 	noKeep := fs.Bool("no-keep", false, "do not copy the source file into the data directory")
+	noDetect := fs.Bool("no-detect", false, "do not run the price-jump detector after the load")
 	pos, ok := a.parse(fs, args)
 	if !ok {
 		return 2
@@ -47,6 +48,10 @@ func (a *app) cmdImport(ctx context.Context, args []string) int {
 	}
 	if a.json {
 		a.emit(results)
+	}
+	// One pass for the whole command, however many files it took.
+	if !*noDetect {
+		a.detectorPass(ctx)
 	}
 	if failed > 0 {
 		return 1

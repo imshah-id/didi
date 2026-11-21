@@ -381,13 +381,20 @@ func (s *Service) reconcileMov(ctx context.Context, q store.Querier, pid int64, 
 			res.Warnings = append(res.Warnings, fmt.Sprintf("line %d: %s %s on %s: %v", c.line, c.kind, c.codneg, c.date, err))
 			continue
 		}
-		rows, err := q.QueryContext(ctx, `SELECT id, status, COALESCE(ex_date,''), COALESCE(factor_num,0), COALESCE(factor_den,0) FROM events WHERE isin = ? AND type = ? AND status IN ('proposto','confirmado') ORDER BY id`, isin, c.evType)
+		// Any share event of the ISIN around the date, whatever its type: the
+		// type of a detector proposal is a guess from the price ratio (a 100%
+		// bonus and a 1:2 split look the same), so matching by type would say
+		// "no event" while the proposal is there (PRD-F13 §3.2). Rejected
+		// proposals are looked at too: the statement may contradict them.
+		rows, err := q.QueryContext(ctx, `SELECT id, status, type, COALESCE(ex_date,''), COALESCE(factor_num,0), COALESCE(factor_den,0) FROM events
+			WHERE isin = ? AND type IN ('desdobramento','grupamento','bonificacao') AND status IN ('proposto','confirmado','rejeitado') ORDER BY id`, isin)
 		if err != nil {
 			return nil, err
 		}
 		type cand struct {
 			id       int64
 			status   string
+			typ      string
 			ex       civil.Date
 			num, den int64
 		}
@@ -395,7 +402,7 @@ func (s *Service) reconcileMov(ctx context.Context, q store.Querier, pid int64, 
 		for rows.Next() {
 			var x cand
 			var ex string
-			if err := rows.Scan(&x.id, &x.status, &ex, &x.num, &x.den); err != nil {
+			if err := rows.Scan(&x.id, &x.status, &x.typ, &ex, &x.num, &x.den); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -403,7 +410,9 @@ func (s *Service) reconcileMov(ctx context.Context, q store.Querier, pid int64, 
 			if x.ex.IsZero() || daysApart(x.ex, c.date) > 10 {
 				continue
 			}
-			if best == nil || (best.status != "confirmado" && x.status == "confirmado") || (best.status == x.status && daysApart(x.ex, c.date) < daysApart(best.ex, c.date)) {
+			// Confirmed beats proposed beats rejected; then the closest date.
+			rank := map[string]int{"confirmado": 3, "proposto": 2, "rejeitado": 1}
+			if best == nil || rank[x.status] > rank[best.status] || (best.status == x.status && daysApart(x.ex, c.date) < daysApart(best.ex, c.date)) {
 				y := x
 				best = &y
 			}
@@ -413,13 +422,24 @@ func (s *Service) reconcileMov(ctx context.Context, q store.Querier, pid int64, 
 			return nil, err
 		}
 		label := fmt.Sprintf("line %d: %s %s on %s (quantity %s)", c.line, c.kind, c.codneg, c.date, orDash(c.qty))
+		factor, differs := "no factor yet", ""
+		if best != nil {
+			if best.num > 0 && best.den > 0 {
+				factor = fmt.Sprintf("%d/%d", best.num, best.den)
+			}
+			if best.typ != c.evType {
+				differs = fmt.Sprintf("; the base has it as %s and the statement as %s", best.typ, c.evType)
+			}
+		}
 		switch {
 		case best == nil:
-			res.Warnings = append(res.Warnings, label+fmt.Sprintf(": the base has no %s event for %s within 10 days — add or confirm it (didi events) or the position stays wrong", c.evType, isin))
+			res.Warnings = append(res.Warnings, label+fmt.Sprintf(": the base has no %s event, nor any other share event, for %s within 10 days — add or confirm it (didi events) or the position stays wrong", c.evType, isin))
+		case best.status == "rejeitado":
+			res.Warnings = append(res.Warnings, label+fmt.Sprintf(" ↔ event #%d (%s, ex %s, %s) was REJECTED, but the statement shows a %s there: the rejection may be wrong — record the event (didi events add) or the position stays wrong", best.id, best.typ, best.ex, factor, c.evType))
 		case best.status != "confirmado":
-			res.Warnings = append(res.Warnings, label+fmt.Sprintf(" ↔ event #%d (%s, ex %s, %d/%d) has status 'proposto': confirm it (didi events confirm %d) so the base applies it", best.id, c.evType, best.ex, best.num, best.den, best.id))
+			res.Warnings = append(res.Warnings, label+fmt.Sprintf(" ↔ event #%d (%s, ex %s, %s) has status 'proposto': confirm it (didi events confirm %d) so the base applies it%s", best.id, best.typ, best.ex, factor, best.id, differs))
 		default:
-			res.Reconciled = append(res.Reconciled, label+fmt.Sprintf(" ↔ confirmed event #%d (ex %s, %d/%d), already applied by the base", best.id, best.ex, best.num, best.den))
+			res.Reconciled = append(res.Reconciled, label+fmt.Sprintf(" ↔ confirmed event #%d (ex %s, %s), already applied by the base%s", best.id, best.ex, factor, differs))
 		}
 	}
 

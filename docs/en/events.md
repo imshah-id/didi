@@ -133,11 +133,25 @@ The detector walks the series looking for jumps between one day's close and the 
 | Flag | Effect |
 | --- | --- |
 | `--threshold` | Minimum relative jump between a close and the next open (default 0.25) |
-| `--tolerance` | Maximum relative distance to a typical ratio (default 0.02) |
-| `--min-obs` | Observations required on each side of the jump (default 20) |
+| `--tolerance` | Maximum relative distance to a typical ratio (default 0.04) |
+| `--min-obs` | Observations required before the jump (default 20); none after it |
 | `--bdi` | Filters by BDI code (B3's code for the kind of instrument/lot) |
 
-Each jump becomes a `proposto` event. Running it again does not duplicate proposals: the NEW column shows what is new. A proposal is a hypothesis; a price jump can have other causes.
+Each jump becomes a `proposto` event. Running it again does not duplicate proposals, and a jump you rejected does not come back: the NEW column shows what is new. A proposal is a hypothesis; a price jump can have other causes, and nothing is applied to the adjusted series or to the portfolio before you confirm it.
+
+You do not have to remember to run the detector: the same pass runs on its own after `didi import`, after `didi update` and after every command that changes events (`--no-detect` turns it off for the loads). On every pass the open detector proposals are reclassified and get an **evidence**, which says what the prices, the volume and the other events around the jump show. The evidence describes the data; it is neither a score nor a verdict.
+
+| Evidence (`evidence`) | What the data show |
+| --- | --- |
+| `corroborated` | Integer ratio (1:n or n:1), the price stayed at the new level and the money volume stayed about the same, as in a split or a reverse split |
+| `corroborated_by_sibling` | Integer ratio and level held, and another class of the same company has the same ratio on the same date, corroborated on its own or already confirmed |
+| `typical_ratio` | Typical ratio and level held, without the corroboration above (includes bonus-issue ratios and recent jumps) |
+| `level_held` | No typical ratio, but the price stayed at the new level |
+| `price_move` | The price did not stay at the new level |
+| `market_wide` | Ten or more companies jumped the same way on the same day: that is the market, not one company's event |
+| `cash_explained` | A confirmed cash distribution with the same ex date explains the drop |
+
+The evidence shows in `didi events list` and in `get_corporate_events`, with the numbers behind it. It can be wrong: a spin-off passes the same tests as a split, and a market fall can keep the volume in range. That is why the rule stands that only your confirmation applies an event.
 
 ### 5. Confirm or reject a proposal
 

@@ -58,12 +58,13 @@ Quase toda saída traz `revision N`: um contador que aumenta a cada alteração 
 Importa arquivos COTAHIST (as séries históricas de cotações da B3), em `.TXT` ou `.ZIP`.
 
 ```sh
-didi import [--no-keep] <arquivo>...
+didi import [--no-keep] [--no-detect] <arquivo>...
 ```
 
 | Flag | Padrão | Significado |
 |---|---|---|
 | `--no-keep` | desligado | Não copia o arquivo de origem para o diretório de dados. Por padrão o original é preservado. |
+| `--no-detect` | desligado | Não roda o detector de saltos de preço depois da carga. Por padrão ele roda uma vez, no fim do comando (veja `events detect`). |
 
 Cada arquivo gera um registro de importação. Linhas idênticas às que já existem contam como duplicadas; linhas que divergem de uma observação já gravada viram **conflitos**: o dado existente é mantido e a decisão fica com você (veja `conflicts` e `resolve`). Se algum arquivo falhar, os demais são processados e o comando termina com código `1`.
 
@@ -83,7 +84,7 @@ ok   COTAHIST_A2024.ZIP #12 in 9.4s
 Importa os arquivos novos de uma pasta de entrada e, opcionalmente, baixa da B3 os arquivos diários que faltam.
 
 ```sh
-didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates]
+didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates] [--no-detect]
 ```
 
 `dir` é a pasta de entrada; sem ele, usa-se `incoming` dentro do diretório de dados (`~/.didi/incoming`). Arquivos `COTAHIST*.ZIP` e `COTAHIST*.TXT` já importados são ignorados.
@@ -95,6 +96,7 @@ didi update [dir] [--download] [--from D] [--max-days N] [--events] [--rates]
 | `--max-days N` | `30` | Recusa baixar mais dias úteis do que isso em uma execução. Acima do limite, importe antes um arquivo mensal ou anual. |
 | `--events` | desligado | Também atualiza os eventos corporativos a partir da CVM (índices do ano corrente e do anterior, PDFs novos). O download de índices e documentos só acontece junto com `--download`; sem ele, são importados apenas os índices e PDFs já presentes em disco. |
 | `--rates` | desligado | Também atualiza as séries de referência do Banco Central usadas em comparações: CDI e IPCA. |
+| `--no-detect` | desligado | Não roda o detector de saltos de preço depois da carga. |
 
 Se a janela exceder `--max-days`, o comando falha e sugere baixar manualmente `COTAHIST_A<ano>.ZIP` ou `COTAHIST_M<mm><ano>.ZIP` para a pasta de entrada.
 
@@ -400,7 +402,7 @@ didi events docs --status superseded
 
 ### `didi events detect`
 
-Propõe eventos em ações (desdobramento, grupamento, bonificação) a partir de saltos de preço entre o fechamento de um dia e a abertura do seguinte. As propostas ficam no estado `proposto` até você confirmá-las ou rejeitá-las.
+Roda a passada do detector: procura saltos de preço entre o fechamento de um dia e a abertura do seguinte, registra os novos como propostas de evento em ações (desdobramento, grupamento, bonificação) e reclassifica todas as propostas abertas do detector, gravando tipo, fator e evidência. As propostas ficam no estado `proposto` até você confirmá-las ou rejeitá-las; nenhuma é aplicada antes disso. A mesma passada roda sozinha depois de `import`, de `update` e de todo comando que altera eventos.
 
 ```sh
 didi events detect [TICKER] [--threshold X] [--tolerance X] [--min-obs N] [--bdi B]
@@ -409,11 +411,11 @@ didi events detect [TICKER] [--threshold X] [--tolerance X] [--min-obs N] [--bdi
 | Flag | Padrão | Significado |
 |---|---|---|
 | `--threshold` | `0.25` | Salto relativo mínimo entre o fechamento e a abertura seguinte. |
-| `--tolerance` | `0.02` | Distância relativa máxima entre o salto e uma proporção típica de desdobramento, grupamento ou bonificação. |
-| `--min-obs` | `20` | Observações exigidas de cada lado do salto. |
+| `--tolerance` | `0.04` | Distância relativa máxima entre o salto e uma proporção típica de desdobramento, grupamento ou bonificação. |
+| `--min-obs` | `20` | Observações exigidas **antes** do salto. Depois dele nada é exigido: um salto no último pregão da base já vira proposta. |
 | `--bdi` | — | Filtro `CODBDI`. |
 
-Sem ticker, examina todos os instrumentos do mercado à vista. A coluna `NEW` diz se a proposta é nova ou se já existia.
+Sem ticker, examina todos os instrumentos do mercado à vista; a série fracionária (BDI 96) só é examinada quando o papel não tem outra. A coluna `NEW` diz se a proposta é nova ou se o salto já tinha evento proposto, confirmado ou rejeitado: um salto rejeitado não volta. O resumo final conta as propostas abertas por evidência (veja [Eventos corporativos](events.md)).
 
 ```sh
 didi events detect MGLU3
