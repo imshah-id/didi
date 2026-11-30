@@ -24,15 +24,16 @@ import (
 	"github.com/phbpx/didi/internal/store"
 )
 
-// app carries the parsed global flags and opened store.
+// app carries the per-invocation CLI state.
 type app struct {
-	dataDir string
-	json    bool
-	csv     bool
-	locale  string // csv dialect: en | br
-	stdout  io.Writer
-	stderr  io.Writer
-	db      *store.DB
+	dataDir       string
+	json          bool
+	csv           bool
+	locale        string // csv dialect: en | br
+	stdout        io.Writer
+	stderr        io.Writer
+	db            *store.DB
+	helpRequested bool
 }
 
 const usage = `didi — local base of B3 historical quotes
@@ -84,6 +85,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&a.csv, "csv", false, "CSV output (series commands: query, adjusted, latest, events list, indicators --rolling, signals, screen, and the portfolio reports)")
 	fs.StringVar(&a.locale, "locale", "en", "CSV dialect: en (comma, dot decimal) | br (semicolon, comma decimal)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	rest := fs.Args()
@@ -93,6 +97,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	cmd, rest := rest[0], rest[1:]
 	if cmd == "version" {
+		if a.printHelp(rest, "didi version") {
+			return 0
+		}
 		fmt.Fprintln(stdout, "didi", Version)
 		return 0
 	}
@@ -114,6 +121,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	code := a.runCommand(ctx, cmd, rest)
+	if code == 2 && a.helpRequested {
+		return 0
+	}
+	return code
+}
+
+func (a *app) runCommand(ctx context.Context, cmd string, rest []string) int {
 	switch cmd {
 	case "import":
 		return a.cmdImport(ctx, rest)
@@ -169,8 +184,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "mcp":
 		return a.cmdMCP(ctx, rest)
 	default:
-		fmt.Fprintf(stderr, "didi: unknown command %q\n\n", cmd)
-		fs.Usage()
+		fmt.Fprintf(a.stderr, "didi: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
 }
@@ -212,11 +226,13 @@ func (a *app) flags(name string) *flag.FlagSet {
 
 // parse accepts flags before and after positional arguments ("didi query
 // PETR4 --from 2024-01-01"), which the standard flag package does not. It
-// returns the positional arguments and whether parsing succeeded.
+// returns the positional arguments and whether parsing succeeded. ErrHelp
+// stops the command like other parse errors but exits successfully.
 func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, bool) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
+			a.helpRequested = errors.Is(err, flag.ErrHelp)
 			return nil, false
 		}
 		args = fs.Args()
@@ -226,6 +242,15 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, bool) {
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
+}
+
+// printHelp handles help for commands without their own flag set.
+func (a *app) printHelp(args []string, synopsis string) bool {
+	if len(args) == 0 || (args[0] != "-h" && args[0] != "--help") {
+		return false
+	}
+	fmt.Fprintln(a.stderr, "usage:", synopsis)
+	return true
 }
 
 func (a *app) cmdMCP(ctx context.Context, args []string) int {

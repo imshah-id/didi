@@ -47,9 +47,9 @@ Quase toda saída traz `revision N`: um contador que aumenta a cada alteração 
 
 | Código | Quando |
 |---|---|
-| `0` | Sucesso. Também é o código de `didi -h`, `didi help`, `didi events -h`, `didi portfolio -h` e `didi rates -h`. |
+| `0` | Sucesso, inclusive ao pedir ajuda para qualquer comando ou subcomando. |
 | `1` | Erro de execução: a mensagem vai para a saída de erro como `didi: <mensagem>` (com `--json`, como `{"error": "<mensagem>"}`). Também quando `import` ou `update` terminam com algum arquivo que falhou. |
-| `2` | Erro de uso: comando ou subcomando desconhecido, flag inválida, argumento obrigatório ausente, nenhum comando informado. `didi <comando> -h`, para os demais comandos, imprime as flags do comando e também termina com `2`. |
+| `2` | Erro de uso: comando ou subcomando desconhecido, flag inválida, argumento obrigatório ausente, nenhum comando informado. |
 
 ## Administração da base
 
@@ -973,7 +973,7 @@ didi portfolio sales [--year A | --from D --to D] [--portfolio P]
 |---|---|---|
 | `--year` | — | Ano-calendário (alternativa a `--from`/`--to`). |
 | `--from` | — | Primeira data de negócio. |
-| `--to` | última observação da base | Última data de negócio. |
+| `--to` | data do último pregão na base, ou hoje se não houver observações | Última data de negócio. |
 | `--portfolio` | `principal` | Nome da carteira. |
 
 Na saída, `*` depois da classe indica classe fixada por você, e `?` depois das taxas indica taxas não informadas.

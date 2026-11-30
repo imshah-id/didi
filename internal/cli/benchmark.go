@@ -85,6 +85,9 @@ func (a *app) cmdRates(ctx context.Context, args []string) int {
 		}
 		return 0
 	case "coverage":
+		if a.printHelp(args[1:], "didi rates coverage") {
+			return 0
+		}
 		cov, err := a.benchmarks().Coverage(ctx)
 		if err != nil {
 			return a.fail(err)

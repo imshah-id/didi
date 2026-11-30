@@ -208,7 +208,7 @@ Raw daily series: nominal prices, as quoted on the day, with no adjustment for d
 | `limit` | no | Rows per page (default 500, cap 5000). |
 | `cursor` | no | Continuation of a previous page. |
 
-Returns `revision`, `instruments` (what the filter found; an empty list means an unknown ticker), `from`, `to`, `items`, `next_cursor` and `notes`. Each item carries `trade_date`, `codneg`, `tpmerc`, `codbdi`, `currency`, `fatcot` (quotation factor: `1000` means the price is per lot of one thousand), `open`, `high`, `low`, `average`, `close`, `bid`, `ask`, `trades`, `quantity` (units traded), `volume` (financial volume) and the provenance (`import_id`, `line`).
+Returns `revision`, `instruments` (what the filter found; an empty list means an unknown ticker), `from`, `to`, `items`, `next_cursor` and `notes`. Each item carries `instrument_id`, `trade_date`, `codneg`, `tpmerc`, `codbdi`, `nomres` (short name), `especi` (instrument specification), `codisi` (ISIN), `dismes` (distribution number), `currency`, `fatcot` (quotation factor: `1000` means the price is per lot of one thousand), `open`, `high`, `low`, `average`, `close`, `bid`, `ask`, `trades`, `quantity` (units traded), `volume` (financial volume) and the provenance (`import_id`, `line`).
 
 A date without an item means "no observation in the base", not zero.
 
@@ -545,7 +545,7 @@ Sales in a period, by month and asset class, with the realized result. It is inp
 | `portfolio` | no | Portfolio name. |
 | `year` | no | Calendar year (an alternative to `from`/`to`). |
 | `from` | no | First trade date. |
-| `to` | no | Last trade date. |
+| `to` | no | Last trade date. Without `year` or `to`, defaults to the latest trade date in the observation database, or today if it has no observations. |
 
 Returns `revision`, `portfolio`, `from`, `to`, `items`, `months` (each month with its totals and the `classes` breakdown), `by_class` (the whole window), `classes` (the class of each ISIN sold), `total_gross`, `total_fees`, `total_net`, `total_cost`, `total_result`, `warnings` and `notes`. Each sale carries `date`, `isin`, `codneg`, `class`, `class_source` (`rule` or `override`), `type` (`venda`, a sale, or `venda_fracao`, a fraction sale), `movement_id`, `quantity`, `fraction_quantity`, `price`, `gross`, `fees`, `net`, `cost` (the average cost written off), `result` and `fees_informed`.
 

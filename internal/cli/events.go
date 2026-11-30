@@ -54,6 +54,9 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 	case "list":
 		return a.eventsList(ctx, ev, rest)
 	case "pending":
+		if a.printHelp(rest, "didi events pending") {
+			return 0
+		}
 		return a.eventsDocs(ctx, ev, []string{"--pending"})
 	case "docs":
 		return a.eventsDocs(ctx, ev, rest)
@@ -66,7 +69,10 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 	case "add":
 		return a.eventsAdd(ctx, ev, rest, 0)
 	case "replace":
-		if len(rest) == 0 || rest[0] == "-h" || rest[0] == "--help" {
+		if a.printHelp(rest, "didi events replace ID <flags>") {
+			return 0
+		}
+		if len(rest) == 0 {
 			fmt.Fprintln(a.stderr, "usage: didi events replace ID <flags>")
 			return 2
 		}
@@ -80,6 +86,9 @@ func (a *app) cmdEvents(ctx context.Context, args []string) int {
 	case "distinct":
 		return a.eventsDistinct(ctx, ev, rest)
 	case "coverage":
+		if a.printHelp(rest, "didi events coverage") {
+			return 0
+		}
 		return a.eventsCoverage(ctx, ev)
 	case "import-csv":
 		fs := a.flags("events import-csv")

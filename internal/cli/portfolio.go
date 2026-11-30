@@ -73,6 +73,9 @@ func (a *app) cmdPortfolio(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.stdout, "portfolio %q created (#%d)\n", p.Name, p.ID)
 		return 0
 	case "list":
+		if a.printHelp(rest, "didi portfolio list") {
+			return 0
+		}
 		res, err := pf.ListPortfolios(ctx)
 		if err != nil {
 			return a.fail(err)

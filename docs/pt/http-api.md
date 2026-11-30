@@ -208,7 +208,7 @@ Série diária bruta: preços nominais, como cotados no dia, sem ajuste por prov
 | `limit` | não | Linhas por página (padrão 500, teto 5000). |
 | `cursor` | não | Continuação de uma página anterior. |
 
-Retorna `revision`, `instruments` (o que o filtro encontrou; lista vazia significa ticker desconhecido), `from`, `to`, `items`, `next_cursor` e `notes`. Cada item traz `trade_date`, `codneg`, `tpmerc`, `codbdi`, `currency`, `fatcot` (fator de cotação: `1000` significa preço por lote de mil), `open`, `high`, `low`, `average`, `close`, `bid`, `ask`, `trades`, `quantity` (unidades negociadas), `volume` (volume financeiro) e a procedência (`import_id`, `line`).
+Retorna `revision`, `instruments` (o que o filtro encontrou; lista vazia significa ticker desconhecido), `from`, `to`, `items`, `next_cursor` e `notes`. Cada item traz `instrument_id`, `trade_date`, `codneg`, `tpmerc`, `codbdi`, `nomres` (nome resumido), `especi` (especificação do papel), `codisi` (ISIN), `dismes` (número de distribuição), `currency`, `fatcot` (fator de cotação: `1000` significa preço por lote de mil), `open`, `high`, `low`, `average`, `close`, `bid`, `ask`, `trades`, `quantity` (unidades negociadas), `volume` (volume financeiro) e a procedência (`import_id`, `line`).
 
 Uma data sem item significa "sem observação na base", não zero.
 
@@ -545,7 +545,7 @@ Vendas de um período, por mês e classe de ativo, com o resultado realizado. É
 | `portfolio` | não | Nome da carteira. |
 | `year` | não | Ano-calendário (alternativa a `from`/`to`). |
 | `from` | não | Primeira data de negócio. |
-| `to` | não | Última data de negócio. |
+| `to` | não | Última data de negócio. Sem `year` ou `to`, vale a data do último pregão na base ou hoje, se não houver observações. |
 
 Retorna `revision`, `portfolio`, `from`, `to`, `items`, `months` (cada mês com seus totais e a quebra `classes`), `by_class` (a janela inteira), `classes` (a classe de cada ISIN vendido), `total_gross`, `total_fees`, `total_net`, `total_cost`, `total_result`, `warnings` e `notes`. Cada venda traz `date`, `isin`, `codneg`, `class`, `class_source` (`rule` ou `override`), `type` (`venda` ou `venda_fracao`), `movement_id`, `quantity`, `fraction_quantity`, `price`, `gross`, `fees`, `net`, `cost` (custo médio baixado), `result` e `fees_informed`.
 

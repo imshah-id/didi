@@ -47,9 +47,9 @@ Almost every output carries `revision N`: a counter that goes up on every change
 
 | Code | When |
 |---|---|
-| `0` | Success. It is also the code of `didi -h`, `didi help`, `didi events -h`, `didi portfolio -h` and `didi rates -h`. |
+| `0` | Success, including an explicit help request for any command or subcommand. |
 | `1` | Execution error: the message goes to standard error as `didi: <message>` (with `--json`, as `{"error": "<message>"}`). Also when `import` or `update` finish with some file that failed. |
-| `2` | Usage error: unknown command or subcommand, invalid flag, missing required argument, no command given. `didi <command> -h`, for the other commands, prints the command's flags and also exits with `2`. |
+| `2` | Usage error: unknown command or subcommand, invalid flag, missing required argument, no command given. |
 
 ## Base administration
 
@@ -973,7 +973,7 @@ didi portfolio sales [--year Y | --from D --to D] [--portfolio P]
 |---|---|---|
 | `--year` | — | Calendar year (an alternative to `--from`/`--to`). |
 | `--from` | — | First trade date. |
-| `--to` | last observation in the base | Last trade date. |
+| `--to` | latest trade date in the base, or today if it has no observations | Last trade date. |
 | `--portfolio` | `principal` | Portfolio name. |
 
 In the output, `*` after the class indicates a class pinned by you, and `?` after the fees indicates fees not informed.
